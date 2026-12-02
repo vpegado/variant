@@ -78,7 +78,7 @@ h3 { font-size: 0.9rem; margin: 1rem 0 0.5rem; }
 
 /* Top bar */
 .topbar {
-  display: flex; align-items: center; gap: 1.25rem;
+  display: flex; align-items: center; gap: 0.5rem 1.25rem; flex-wrap: wrap;
   padding: 0.7rem 1.5rem;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -107,7 +107,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 1.5rem; }
   margin-bottom: 1.25rem;
 }
 .card.login { max-width: 380px; margin: 4rem auto; }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 1.25rem; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 1.25rem; }
 .grid2 > * { min-width: 0; }
 .grid2 > .card { margin-bottom: 0; }
 .grid2 + .card, .grid2 { margin-bottom: 1.25rem; }
@@ -280,3 +280,24 @@ ul.conditions li button { margin-left: auto; }
 
 pre.code { background: var(--code-bg); padding: 0.8rem 1rem; border-radius: 8px; overflow-x: auto; margin: 0; font-size: 0.82rem; line-height: 1.55; }
 pre.code code { background: none; padding: 0; }
+
+/* Phones and narrow windows */
+@media (max-width: 720px) {
+  .topbar { padding: 0.6rem 1rem; }
+  /* Brand and sign-out share the first line; the breadcrumb gets its own. */
+  .crumbs { order: 3; flex-basis: 100%; gap: 0.35rem; font-size: 0.9rem; }
+  .user .muted { display: none; }
+  main { padding: 1rem 0.75rem; }
+  .card { padding: 0.9rem 0.85rem; }
+  /* Wide tables scroll inside their card instead of widening the page. */
+  table.list { display: block; overflow-x: auto; white-space: nowrap; }
+  table.list td { white-space: normal; }
+  table.list td.num, table.list td.actions { white-space: nowrap; }
+  table.list td:first-child, table.stats td { white-space: nowrap; }
+  table.list td:not(.num):not(.actions):not(:first-child) { min-width: 7rem; }
+  /* The chart keeps a readable size and scrolls sideways; labels are in chart units. */
+  figure.chart { overflow-x: auto; }
+  figure.chart svg { min-width: 600px; overflow: hidden; }
+  text.axis { font-size: 16px; }
+  .end-label { font-size: 16px; }
+}

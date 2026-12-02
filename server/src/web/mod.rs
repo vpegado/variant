@@ -116,7 +116,8 @@ async fn app_css() -> Response {
     (
         [
             (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-            (header::CACHE_CONTROL, "public, max-age=3600"),
+            // Pages link it with a content hash (ui::CSS_PATH), so it never goes stale.
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
         ],
         APP_CSS,
     )

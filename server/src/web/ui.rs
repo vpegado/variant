@@ -4,7 +4,13 @@ use chrono::{TimeZone, Utc};
 use maud::{DOCTYPE, Markup, html};
 
 pub const HTMX_PATH: &str = "/assets/htmx-4.0.2.min.js";
-pub const CSS_PATH: &str = concat!("/assets/app.css?v=", env!("CARGO_PKG_VERSION"));
+/// Stylesheet URL with a hash of its content, so browsers fetch it again
+/// whenever it changes (and can cache it for good otherwise).
+pub static CSS_PATH: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    use sha2::{Digest, Sha256};
+    let hash = hex::encode(Sha256::digest(super::APP_CSS.as_bytes()));
+    format!("/assets/app.css?v={}", &hash[..12])
+});
 
 pub struct Crumb {
     pub label: String,
@@ -35,7 +41,7 @@ pub fn page(title: &str, user_email: Option<&str>, crumbs: &[Crumb], body: Marku
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 title { (title) " · Variant" }
                 link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%232563eb'/%3E%3Cpath d='M8 1a7 7 0 0 1 0 14z' fill='%23fff'/%3E%3C/svg%3E";
-                link rel="stylesheet" href=(CSS_PATH);
+                link rel="stylesheet" href=(*CSS_PATH);
                 script src=(HTMX_PATH) {}
             }
             body {
