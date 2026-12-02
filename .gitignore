@@ -1,0 +1,8 @@
+/server/target
+node_modules/
+dist/
+.next/
+*.db
+*.db-shm
+*.db-wal
+.env.local

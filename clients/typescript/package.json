@@ -1,0 +1,41 @@
+{
+  "name": "@variant/client",
+  "version": "0.1.0",
+  "description": "TypeScript client for the Variant A/B testing service",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./codegen": {
+      "types": "./dist/codegen.d.ts",
+      "default": "./dist/codegen.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run typecheck:tests && node --test test/*.test.ts",
+    "prepare": "npm run build",
+    "typecheck:tests": "tsc -p tsconfig.test.json"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  },
+  "bin": {
+    "variant-types": "./dist/cli.js"
+  }
+}

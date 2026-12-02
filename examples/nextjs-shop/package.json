@@ -1,0 +1,29 @@
+{
+  "name": "variant-nextjs-shop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "predev": "npm --prefix ../../clients/typescript run build",
+    "dev": "next dev --port 3000",
+    "prebuild": "npm --prefix ../../clients/typescript run build",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "simulate": "node scripts/simulate.ts",
+    "types": "variant-types --out lib/variant-types.ts",
+    "types:check": "variant-types --out lib/variant-types.ts --check"
+  },
+  "dependencies": {
+    "@variant/client": "file:../../clients/typescript",
+    "next": "16.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "server-only": "^0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "^5.9"
+  }
+}

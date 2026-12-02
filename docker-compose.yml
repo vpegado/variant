@@ -1,0 +1,18 @@
+services:
+  variant:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      - variant-data:/data
+    environment:
+      VARIANT_PUBLIC_URL: http://localhost:8080
+      # Creates the first dashboard user on an empty database.
+      VARIANT_ADMIN_EMAIL: ${VARIANT_ADMIN_EMAIL:-admin@example.com}
+      VARIANT_ADMIN_PASSWORD: ${VARIANT_ADMIN_PASSWORD:?set VARIANT_ADMIN_PASSWORD}
+      # Set to "true" when the dashboard is served over HTTPS.
+      VARIANT_SECURE_COOKIES: "false"
+    restart: unless-stopped
+
+volumes:
+  variant-data:

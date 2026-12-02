@@ -1,0 +1,141 @@
+use anyhow::Context;
+use clap::{Parser, Subcommand};
+use tracing_subscriber::EnvFilter;
+use variant_server::{AppState, app, db, seed, web};
+
+#[derive(Parser)]
+#[command(name = "variant", version, about = "Self-hosted A/B testing service")]
+struct Cli {
+    /// SQLite database URL.
+    #[arg(
+        long,
+        env = "VARIANT_DATABASE_URL",
+        default_value = "sqlite://variant.db",
+        global = true
+    )]
+    database_url: String,
+    #[command(flatten)]
+    serve: ServeArgs,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(clap::Args)]
+struct ServeArgs {
+    #[arg(long, env = "VARIANT_BIND", default_value = "0.0.0.0:8080")]
+    bind: String,
+    /// Public base URL, used in integration snippets.
+    #[arg(
+        long,
+        env = "VARIANT_PUBLIC_URL",
+        default_value = "http://localhost:8080"
+    )]
+    public_url: String,
+    /// Mark the session cookie Secure (when served over HTTPS).
+    #[arg(long, env = "VARIANT_SECURE_COOKIES", default_value_t = false)]
+    secure_cookies: bool,
+    /// Create this admin user on startup if no users exist.
+    #[arg(long, env = "VARIANT_ADMIN_EMAIL")]
+    admin_email: Option<String>,
+    #[arg(long, env = "VARIANT_ADMIN_PASSWORD", hide_env_values = true)]
+    admin_password: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the API and dashboard (the default when no command is given).
+    Serve,
+    /// Create a dashboard user, or reset the password of an existing one.
+    CreateUser {
+        #[arg(long)]
+        email: String,
+        #[arg(long, env = "VARIANT_PASSWORD", hide_env_values = true)]
+        password: String,
+    },
+    /// Create a demo organization, team, service and variations for the reference app.
+    SeedDemo {
+        /// API key to register for the demo service (generated if omitted).
+        #[arg(long, env = "VARIANT_DEMO_API_KEY", hide_env_values = true)]
+        api_key: Option<String>,
+    },
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn")),
+        )
+        .init();
+    let cli = Cli::parse();
+    let pool = db::connect(&cli.database_url)
+        .await
+        .context("opening database")?;
+
+    match cli.command.unwrap_or(Command::Serve) {
+        Command::Serve => {
+            let ServeArgs {
+                bind,
+                public_url,
+                secure_cookies,
+                admin_email,
+                admin_password,
+            } = cli.serve;
+            if db::count_users(&pool).await? == 0 {
+                match (admin_email, admin_password) {
+                    (Some(email), Some(password)) => {
+                        db::upsert_user(&pool, email.trim(), &web::auth::hash_password(&password)?)
+                            .await?;
+                        tracing::info!(%email, "created admin user");
+                    }
+                    _ => tracing::warn!(
+                        "no dashboard users exist: set VARIANT_ADMIN_EMAIL and VARIANT_ADMIN_PASSWORD, or run `variant create-user`"
+                    ),
+                }
+            }
+            let state = AppState {
+                db: pool,
+                secure_cookies,
+                public_url: public_url.trim_end_matches('/').to_owned(),
+            };
+            let listener = tokio::net::TcpListener::bind(&bind)
+                .await
+                .with_context(|| format!("binding {bind}"))?;
+            tracing::info!("Variant listening on http://{}", listener.local_addr()?);
+            axum::serve(listener, app(state))
+                .with_graceful_shutdown(shutdown())
+                .await?;
+        }
+        Command::CreateUser { email, password } => {
+            anyhow::ensure!(
+                password.len() >= 8,
+                "password must be at least 8 characters"
+            );
+            db::upsert_user(&pool, email.trim(), &web::auth::hash_password(&password)?).await?;
+            println!("User {email} saved.");
+        }
+        Command::SeedDemo { api_key } => {
+            let out = seed::seed_demo(&pool, api_key.as_deref()).await?;
+            println!("Demo service ready (service id {}).", out.service_id);
+            match out.api_key {
+                Some(key) => println!("API key: {key}"),
+                None => println!("API key already registered."),
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn shutdown() {
+    let ctrl_c = async { tokio::signal::ctrl_c().await.ok() };
+    #[cfg(unix)]
+    let term = async {
+        if let Ok(mut s) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            s.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let term = std::future::pending::<()>();
+    tokio::select! { _ = ctrl_c => {}, _ = term => {} }
+}

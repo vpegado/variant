@@ -1,0 +1,1081 @@
+//! SQLite storage: connection setup, row models and queries.
+
+use std::str::FromStr;
+use std::time::Duration;
+
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::{FromRow, SqlitePool};
+
+use crate::engine::{self, Condition, OverrideConfig, Status, VariantConfig, VariationConfig};
+use crate::schema::{self, Schema};
+use crate::stats::Counts;
+
+pub type Db = SqlitePool;
+pub type Result<T> = std::result::Result<T, sqlx::Error>;
+
+pub async fn connect(url: &str) -> anyhow::Result<Db> {
+    let options = SqliteConnectOptions::from_str(url)?
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal)
+        .foreign_keys(true)
+        .busy_timeout(Duration::from_secs(5));
+    let pool = SqlitePoolOptions::new()
+        .max_connections(8)
+        .connect_with(options)
+        .await?;
+    sqlx::migrate!("./migrations").run(&pool).await?;
+    Ok(pool)
+}
+
+pub fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+pub fn sha256_hex(input: &str) -> String {
+    hex::encode(Sha256::digest(input.as_bytes()))
+}
+
+/// 32 random bytes from the OS RNG (via uuid v4), hex encoded.
+pub fn random_token() -> String {
+    let a = uuid::Uuid::new_v4();
+    let b = uuid::Uuid::new_v4();
+    format!("{}{}", a.simple(), b.simple())
+}
+
+pub fn is_unique_violation(e: &sqlx::Error) -> bool {
+    e.as_database_error()
+        .is_some_and(|d| d.is_unique_violation())
+}
+
+// ---------------------------------------------------------------------------
+// Users and sessions
+
+#[derive(Debug, Clone, FromRow)]
+pub struct User {
+    pub id: i64,
+    pub email: String,
+    pub password_hash: String,
+}
+
+pub async fn count_users(db: &Db) -> Result<i64> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(db)
+        .await
+}
+
+pub async fn upsert_user(db: &Db, email: &str, password_hash: &str) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO users (email, password_hash, created_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (email) DO UPDATE SET password_hash = excluded.password_hash",
+    )
+    .bind(email)
+    .bind(password_hash)
+    .bind(now_ms())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn find_user_by_email(db: &Db, email: &str) -> Result<Option<User>> {
+    sqlx::query_as("SELECT id, email, password_hash FROM users WHERE email = ?1")
+        .bind(email)
+        .fetch_optional(db)
+        .await
+}
+
+pub async fn create_session(db: &Db, user_id: i64, ttl: Duration) -> Result<String> {
+    let token = random_token();
+    sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?1, ?2, ?3)")
+        .bind(sha256_hex(&token))
+        .bind(user_id)
+        .bind(now_ms() + ttl.as_millis() as i64)
+        .execute(db)
+        .await?;
+    Ok(token)
+}
+
+pub async fn session_user(db: &Db, token: &str) -> Result<Option<User>> {
+    sqlx::query_as(
+        "SELECT u.id, u.email, u.password_hash FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ?1 AND s.expires_at > ?2",
+    )
+    .bind(sha256_hex(token))
+    .bind(now_ms())
+    .fetch_optional(db)
+    .await
+}
+
+pub async fn delete_session(db: &Db, token: &str) -> Result<()> {
+    sqlx::query("DELETE FROM sessions WHERE token_hash = ?1 OR expires_at <= ?2")
+        .bind(sha256_hex(token))
+        .bind(now_ms())
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Organizations, teams, services
+
+#[derive(Debug, Clone, FromRow)]
+pub struct Organization {
+    pub id: i64,
+    pub name: String,
+    pub slug: String,
+    pub child_count: i64,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct Team {
+    pub id: i64,
+    pub organization_id: i64,
+    pub name: String,
+    pub slug: String,
+    pub child_count: i64,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct Service {
+    pub id: i64,
+    pub team_id: i64,
+    pub name: String,
+    pub slug: String,
+    pub description: String,
+    pub child_count: i64,
+}
+
+pub async fn list_orgs(db: &Db) -> Result<Vec<Organization>> {
+    sqlx::query_as(
+        "SELECT o.id, o.name, o.slug, (SELECT COUNT(*) FROM teams t WHERE t.organization_id = o.id) AS child_count
+         FROM organizations o ORDER BY o.name",
+    )
+    .fetch_all(db)
+    .await
+}
+
+pub async fn get_org(db: &Db, id: i64) -> Result<Option<Organization>> {
+    sqlx::query_as(
+        "SELECT o.id, o.name, o.slug, (SELECT COUNT(*) FROM teams t WHERE t.organization_id = o.id) AS child_count
+         FROM organizations o WHERE o.id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+}
+
+pub async fn create_org(db: &Db, name: &str, slug: &str) -> Result<i64> {
+    let r = sqlx::query("INSERT INTO organizations (name, slug, created_at) VALUES (?1, ?2, ?3)")
+        .bind(name)
+        .bind(slug)
+        .bind(now_ms())
+        .execute(db)
+        .await?;
+    Ok(r.last_insert_rowid())
+}
+
+pub async fn delete_org(db: &Db, id: i64) -> Result<()> {
+    sqlx::query("DELETE FROM organizations WHERE id = ?1")
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn list_teams(db: &Db, org_id: i64) -> Result<Vec<Team>> {
+    sqlx::query_as(
+        "SELECT t.id, t.organization_id, t.name, t.slug, (SELECT COUNT(*) FROM services s WHERE s.team_id = t.id) AS child_count
+         FROM teams t WHERE t.organization_id = ?1 ORDER BY t.name",
+    )
+    .bind(org_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn get_team(db: &Db, id: i64) -> Result<Option<Team>> {
+    sqlx::query_as(
+        "SELECT t.id, t.organization_id, t.name, t.slug, (SELECT COUNT(*) FROM services s WHERE s.team_id = t.id) AS child_count
+         FROM teams t WHERE t.id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+}
+
+pub async fn create_team(db: &Db, org_id: i64, name: &str, slug: &str) -> Result<i64> {
+    let r = sqlx::query(
+        "INSERT INTO teams (organization_id, name, slug, created_at) VALUES (?1, ?2, ?3, ?4)",
+    )
+    .bind(org_id)
+    .bind(name)
+    .bind(slug)
+    .bind(now_ms())
+    .execute(db)
+    .await?;
+    Ok(r.last_insert_rowid())
+}
+
+pub async fn delete_team(db: &Db, org_id: i64, id: i64) -> Result<()> {
+    sqlx::query("DELETE FROM teams WHERE id = ?1 AND organization_id = ?2")
+        .bind(id)
+        .bind(org_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn list_services(db: &Db, team_id: i64) -> Result<Vec<Service>> {
+    sqlx::query_as(
+        "SELECT s.id, s.team_id, s.name, s.slug, s.description, (SELECT COUNT(*) FROM variations v WHERE v.service_id = s.id) AS child_count
+         FROM services s WHERE s.team_id = ?1 ORDER BY s.name",
+    )
+    .bind(team_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn get_service(db: &Db, id: i64) -> Result<Option<Service>> {
+    sqlx::query_as(
+        "SELECT s.id, s.team_id, s.name, s.slug, s.description, (SELECT COUNT(*) FROM variations v WHERE v.service_id = s.id) AS child_count
+         FROM services s WHERE s.id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+}
+
+pub async fn create_service(
+    db: &Db,
+    team_id: i64,
+    name: &str,
+    slug: &str,
+    description: &str,
+) -> Result<i64> {
+    let r = sqlx::query(
+        "INSERT INTO services (team_id, name, slug, description, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )
+    .bind(team_id)
+    .bind(name)
+    .bind(slug)
+    .bind(description)
+    .bind(now_ms())
+    .execute(db)
+    .await?;
+    Ok(r.last_insert_rowid())
+}
+
+pub async fn delete_service(db: &Db, team_id: i64, id: i64) -> Result<()> {
+    sqlx::query("DELETE FROM services WHERE id = ?1 AND team_id = ?2")
+        .bind(id)
+        .bind(team_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// API keys
+
+#[derive(Debug, Clone, FromRow)]
+pub struct ApiKey {
+    pub id: i64,
+    pub name: String,
+    pub prefix: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+}
+
+pub const API_KEY_PREFIX: &str = "vk_";
+
+pub async fn list_api_keys(db: &Db, service_id: i64) -> Result<Vec<ApiKey>> {
+    sqlx::query_as(
+        "SELECT id, name, prefix, created_at, last_used_at, revoked_at FROM api_keys
+         WHERE service_id = ?1 ORDER BY revoked_at IS NOT NULL, created_at DESC",
+    )
+    .bind(service_id)
+    .fetch_all(db)
+    .await
+}
+
+/// Store a key for a service. With `plaintext = None` a random key is generated.
+/// Returns the plaintext key; it is never stored and cannot be shown again.
+pub async fn create_api_key(
+    db: &Db,
+    service_id: i64,
+    name: &str,
+    plaintext: Option<&str>,
+) -> Result<String> {
+    let key = plaintext
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("{API_KEY_PREFIX}{}", random_token()));
+    let prefix: String = key.chars().take(10).collect();
+    sqlx::query(
+        "INSERT INTO api_keys (service_id, name, prefix, key_hash, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )
+    .bind(service_id)
+    .bind(name)
+    .bind(prefix)
+    .bind(sha256_hex(&key))
+    .bind(now_ms())
+    .execute(db)
+    .await?;
+    Ok(key)
+}
+
+pub async fn revoke_api_key(db: &Db, service_id: i64, id: i64) -> Result<()> {
+    sqlx::query("UPDATE api_keys SET revoked_at = ?1 WHERE id = ?2 AND service_id = ?3 AND revoked_at IS NULL")
+        .bind(now_ms())
+        .bind(id)
+        .bind(service_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Resolve an API key to its service id, recording (at most once a minute) that it was used.
+pub async fn authenticate_api_key(db: &Db, key: &str) -> Result<Option<i64>> {
+    let hash = sha256_hex(key);
+    let service_id: Option<i64> = sqlx::query_scalar(
+        "SELECT service_id FROM api_keys WHERE key_hash = ?1 AND revoked_at IS NULL",
+    )
+    .bind(&hash)
+    .fetch_optional(db)
+    .await?;
+    if service_id.is_some() {
+        let now = now_ms();
+        sqlx::query("UPDATE api_keys SET last_used_at = ?1 WHERE key_hash = ?2 AND (last_used_at IS NULL OR last_used_at < ?3)")
+            .bind(now)
+            .bind(&hash)
+            .bind(now - 60_000)
+            .execute(db)
+            .await?;
+    }
+    Ok(service_id)
+}
+
+// ---------------------------------------------------------------------------
+// Context parameters
+
+#[derive(Debug, Clone, FromRow)]
+pub struct ContextParam {
+    pub id: i64,
+    pub key: String,
+    pub kind: String,
+    pub description: String,
+}
+
+pub async fn list_context_params(db: &Db, service_id: i64) -> Result<Vec<ContextParam>> {
+    sqlx::query_as(
+        "SELECT id, key, kind, description FROM context_params WHERE service_id = ?1 ORDER BY key",
+    )
+    .bind(service_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn create_context_param(
+    db: &Db,
+    service_id: i64,
+    key: &str,
+    kind: &str,
+    description: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO context_params (service_id, key, kind, description) VALUES (?1, ?2, ?3, ?4)",
+    )
+    .bind(service_id)
+    .bind(key)
+    .bind(kind)
+    .bind(description)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_context_param(db: &Db, service_id: i64, id: i64) -> Result<()> {
+    sqlx::query("DELETE FROM context_params WHERE id = ?1 AND service_id = ?2")
+        .bind(id)
+        .bind(service_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Variations, variants, overrides
+
+#[derive(Debug, Clone, FromRow)]
+pub struct Variation {
+    pub id: i64,
+    pub service_id: i64,
+    pub key: String,
+    pub name: String,
+    pub description: String,
+    pub status: String,
+    pub traffic_percent: i64,
+    pub targeting: String,
+    pub payload_schema: String,
+    pub salt: String,
+    pub winner_variant_id: Option<i64>,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub ended_at: Option<i64>,
+}
+
+impl Variation {
+    pub fn status(&self) -> Status {
+        Status::parse(&self.status).unwrap_or(Status::Draft)
+    }
+
+    pub fn conditions(&self) -> Vec<Condition> {
+        serde_json::from_str(&self.targeting).unwrap_or_default()
+    }
+
+    pub fn schema(&self) -> Schema {
+        serde_json::from_str(&self.payload_schema).unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct VariationSummary {
+    pub id: i64,
+    pub key: String,
+    pub name: String,
+    pub status: String,
+    pub variant_count: i64,
+    pub exposed_units: i64,
+    pub converted_units: i64,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct Variant {
+    pub id: i64,
+    pub variation_id: i64,
+    pub key: String,
+    pub name: String,
+    pub weight: i64,
+    pub is_control: bool,
+    pub payload: String,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct Override {
+    pub id: i64,
+    pub attribute: String,
+    pub value: String,
+    pub variant_id: i64,
+    pub variant_key: String,
+}
+
+const VARIATION_COLUMNS: &str = "id, service_id, key, name, description, status, traffic_percent, targeting, payload_schema, salt, winner_variant_id, created_at, started_at, ended_at";
+
+pub async fn list_variation_summaries(db: &Db, service_id: i64) -> Result<Vec<VariationSummary>> {
+    sqlx::query_as(
+        "SELECT v.id, v.key, v.name, v.status,
+            (SELECT COUNT(*) FROM variants x WHERE x.variation_id = v.id) AS variant_count,
+            (SELECT COUNT(DISTINCT unit_id) FROM events e WHERE e.variation_id = v.id AND e.kind = 'impression') AS exposed_units,
+            (SELECT COUNT(DISTINCT unit_id) FROM events e WHERE e.variation_id = v.id AND e.kind = 'conversion') AS converted_units
+         FROM variations v WHERE v.service_id = ?1
+         ORDER BY CASE v.status WHEN 'running' THEN 0 WHEN 'draft' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, v.created_at DESC",
+    )
+    .bind(service_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn get_variation(db: &Db, id: i64) -> Result<Option<Variation>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {VARIATION_COLUMNS} FROM variations WHERE id = ?1"
+    )))
+    .bind(id)
+    .fetch_optional(db)
+    .await
+}
+
+/// Create a variation with a default `control` and `treatment` variant.
+pub async fn create_variation(
+    db: &Db,
+    service_id: i64,
+    key: &str,
+    name: &str,
+    description: &str,
+) -> Result<i64> {
+    let mut tx = db.begin().await?;
+    let id = sqlx::query(
+        "INSERT INTO variations (service_id, key, name, description, salt, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )
+    .bind(service_id)
+    .bind(key)
+    .bind(name)
+    .bind(description)
+    .bind(random_token()[..16].to_owned())
+    .bind(now_ms())
+    .execute(&mut *tx)
+    .await?
+    .last_insert_rowid();
+    for (pos, (vkey, vname, control)) in [
+        ("control", "Control", true),
+        ("treatment", "Treatment", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sqlx::query(
+            "INSERT INTO variants (variation_id, key, name, weight, is_control, position) VALUES (?1, ?2, ?3, 1, ?4, ?5)",
+        )
+        .bind(id)
+        .bind(vkey)
+        .bind(vname)
+        .bind(control)
+        .bind(pos as i64)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(id)
+}
+
+pub async fn update_variation_details(
+    db: &Db,
+    id: i64,
+    name: &str,
+    description: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE variations SET name = ?1, description = ?2 WHERE id = ?3")
+        .bind(name)
+        .bind(description)
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_variation_status(
+    db: &Db,
+    id: i64,
+    status: Status,
+    winner: Option<i64>,
+) -> Result<()> {
+    let now = now_ms();
+    sqlx::query(
+        "UPDATE variations SET status = ?1,
+            started_at = CASE WHEN ?1 = 'running' THEN COALESCE(started_at, ?2) ELSE started_at END,
+            ended_at = CASE WHEN ?1 = 'completed' THEN ?2 WHEN ?1 = 'running' THEN NULL ELSE ended_at END,
+            winner_variant_id = CASE WHEN ?1 = 'completed' THEN ?3 ELSE NULL END
+         WHERE id = ?4",
+    )
+    .bind(status.as_str())
+    .bind(now)
+    .bind(winner)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn set_targeting(
+    db: &Db,
+    id: i64,
+    traffic_percent: i64,
+    conditions: &[Condition],
+) -> Result<()> {
+    sqlx::query("UPDATE variations SET traffic_percent = ?1, targeting = ?2 WHERE id = ?3")
+        .bind(traffic_percent)
+        .bind(serde_json::to_string(conditions).expect("conditions serialize"))
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_payload_schema(db: &Db, id: i64, schema: &[schema::Field]) -> Result<()> {
+    sqlx::query("UPDATE variations SET payload_schema = ?1 WHERE id = ?2")
+        .bind(serde_json::to_string(schema).expect("schema serializes"))
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Drop a field from every variant payload of a variation (after it left the schema).
+pub async fn remove_payload_key(db: &Db, variation_id: i64, key: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE variants SET payload = json_remove(payload, '$.\"' || ?1 || '\"')
+         WHERE variation_id = ?2 AND json_type(payload) = 'object'",
+    )
+    .bind(key)
+    .bind(variation_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Wipe collected data and assignments, e.g. after a QA run.
+pub async fn reset_variation_data(db: &Db, id: i64) -> Result<()> {
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM events WHERE variation_id = ?1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM assignments WHERE variation_id = ?1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
+}
+
+pub async fn delete_variation(db: &Db, service_id: i64, id: i64) -> Result<()> {
+    sqlx::query("DELETE FROM variations WHERE id = ?1 AND service_id = ?2")
+        .bind(id)
+        .bind(service_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn list_variants(db: &Db, variation_id: i64) -> Result<Vec<Variant>> {
+    sqlx::query_as(
+        "SELECT id, variation_id, key, name, weight, is_control, payload FROM variants
+         WHERE variation_id = ?1 ORDER BY position, id",
+    )
+    .bind(variation_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn create_variant(
+    db: &Db,
+    variation_id: i64,
+    key: &str,
+    name: &str,
+    weight: i64,
+    payload: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO variants (variation_id, key, name, weight, payload, is_control, position)
+         VALUES (?1, ?2, ?3, ?4, ?5,
+            NOT EXISTS (SELECT 1 FROM variants WHERE variation_id = ?1),
+            COALESCE((SELECT MAX(position) + 1 FROM variants WHERE variation_id = ?1), 0))",
+    )
+    .bind(variation_id)
+    .bind(key)
+    .bind(name)
+    .bind(weight)
+    .bind(payload)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn update_variant(
+    db: &Db,
+    variation_id: i64,
+    id: i64,
+    name: &str,
+    weight: i64,
+    payload: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE variants SET name = ?1, weight = ?2, payload = ?3 WHERE id = ?4 AND variation_id = ?5")
+        .bind(name)
+        .bind(weight)
+        .bind(payload)
+        .bind(id)
+        .bind(variation_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_control_variant(db: &Db, variation_id: i64, id: i64) -> Result<()> {
+    sqlx::query("UPDATE variants SET is_control = (id = ?1) WHERE variation_id = ?2")
+        .bind(id)
+        .bind(variation_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn delete_variant(db: &Db, variation_id: i64, id: i64) -> Result<()> {
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM variants WHERE id = ?1 AND variation_id = ?2")
+        .bind(id)
+        .bind(variation_id)
+        .execute(&mut *tx)
+        .await?;
+    // Keep exactly one control if any variants remain.
+    sqlx::query(
+        "UPDATE variants SET is_control = 1 WHERE variation_id = ?1
+           AND NOT EXISTS (SELECT 1 FROM variants WHERE variation_id = ?1 AND is_control)
+           AND id = (SELECT id FROM variants WHERE variation_id = ?1 ORDER BY position, id LIMIT 1)",
+    )
+    .bind(variation_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
+pub async fn list_overrides(db: &Db, variation_id: i64) -> Result<Vec<Override>> {
+    sqlx::query_as(
+        "SELECT o.id, o.attribute, o.value, o.variant_id, v.key AS variant_key FROM overrides o
+         JOIN variants v ON v.id = o.variant_id WHERE o.variation_id = ?1 ORDER BY o.attribute, o.value",
+    )
+    .bind(variation_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn create_override(
+    db: &Db,
+    variation_id: i64,
+    attribute: &str,
+    value: &str,
+    variant_id: i64,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO overrides (variation_id, attribute, value, variant_id)
+         SELECT ?1, ?2, ?3, id FROM variants WHERE id = ?4 AND variation_id = ?1",
+    )
+    .bind(variation_id)
+    .bind(attribute)
+    .bind(value)
+    .bind(variant_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_override(db: &Db, variation_id: i64, id: i64) -> Result<()> {
+    sqlx::query("DELETE FROM overrides WHERE id = ?1 AND variation_id = ?2")
+        .bind(id)
+        .bind(variation_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Resolution and tracking
+
+/// Load the engine configuration of every variation in a service.
+pub async fn load_service_config(db: &Db, service_id: i64) -> Result<Vec<VariationConfig>> {
+    let variations: Vec<Variation> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {VARIATION_COLUMNS} FROM variations WHERE service_id = ?1"
+    )))
+    .bind(service_id)
+    .fetch_all(db)
+    .await?;
+    let variants: Vec<Variant> = sqlx::query_as(
+        "SELECT x.id, x.variation_id, x.key, x.name, x.weight, x.is_control, x.payload FROM variants x
+         JOIN variations v ON v.id = x.variation_id WHERE v.service_id = ?1 ORDER BY x.position, x.id",
+    )
+    .bind(service_id)
+    .fetch_all(db)
+    .await?;
+    #[derive(FromRow)]
+    struct Row {
+        variation_id: i64,
+        attribute: String,
+        value: String,
+        variant_id: i64,
+    }
+    let overrides: Vec<Row> = sqlx::query_as(
+        "SELECT o.variation_id, o.attribute, o.value, o.variant_id FROM overrides o
+         JOIN variations v ON v.id = o.variation_id WHERE v.service_id = ?1",
+    )
+    .bind(service_id)
+    .fetch_all(db)
+    .await?;
+
+    Ok(variations
+        .into_iter()
+        .map(|v| {
+            let payload_schema = v.schema();
+            VariationConfig {
+                id: v.id,
+                status: v.status(),
+                targeting: v.conditions(),
+                traffic_percent: v.traffic_percent.clamp(0, 100) as u8,
+                variants: variants
+                    .iter()
+                    .filter(|x| x.variation_id == v.id)
+                    .map(|x| VariantConfig {
+                        id: x.id,
+                        key: x.key.clone(),
+                        weight: x.weight.clamp(0, u32::MAX as i64) as u32,
+                        is_control: x.is_control,
+                        payload: schema::resolve_payload(
+                            &payload_schema,
+                            &serde_json::from_str(&x.payload).unwrap_or(Value::Null),
+                        ),
+                    })
+                    .collect(),
+                overrides: overrides
+                    .iter()
+                    .filter(|o| o.variation_id == v.id)
+                    .map(|o| OverrideConfig {
+                        attribute: o.attribute.clone(),
+                        value: o.value.clone(),
+                        variant_id: o.variant_id,
+                    })
+                    .collect(),
+                key: v.key,
+                salt: v.salt,
+                winner_variant_id: v.winner_variant_id,
+                payload_schema,
+            }
+        })
+        .collect())
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct Assignment {
+    pub variation_id: i64,
+    pub variation_key: String,
+    pub variation_status: String,
+    pub variant_id: i64,
+}
+
+/// Assignments of a unit within a service, for variations that collect data.
+pub async fn unit_assignments(db: &Db, service_id: i64, unit_id: &str) -> Result<Vec<Assignment>> {
+    sqlx::query_as(
+        "SELECT a.variation_id, v.key AS variation_key, v.status AS variation_status, a.variant_id FROM assignments a
+         JOIN variations v ON v.id = a.variation_id
+         WHERE v.service_id = ?1 AND a.unit_id = ?2 AND v.status IN ('running', 'paused')",
+    )
+    .bind(service_id)
+    .bind(unit_id)
+    .fetch_all(db)
+    .await
+}
+
+pub enum Write<'a> {
+    Assign {
+        variation_id: i64,
+        variant_id: i64,
+        unit_id: &'a str,
+    },
+    Impression {
+        variation_id: i64,
+        variant_id: i64,
+        unit_id: &'a str,
+        at: i64,
+    },
+    Conversion {
+        variation_id: i64,
+        variant_id: i64,
+        unit_id: &'a str,
+        goal: &'a str,
+        value: Option<f64>,
+        at: i64,
+    },
+}
+
+/// Apply assignment and event writes in one transaction.
+pub async fn apply_writes(db: &Db, writes: &[Write<'_>]) -> Result<()> {
+    if writes.is_empty() {
+        return Ok(());
+    }
+    let mut tx = db.begin().await?;
+    for w in writes {
+        match *w {
+            Write::Assign {
+                variation_id,
+                variant_id,
+                unit_id,
+            } => {
+                sqlx::query(
+                    "INSERT OR IGNORE INTO assignments (variation_id, unit_id, variant_id, assigned_at) VALUES (?1, ?2, ?3, ?4)",
+                )
+                .bind(variation_id)
+                .bind(unit_id)
+                .bind(variant_id)
+                .bind(now_ms())
+                .execute(&mut *tx)
+                .await?;
+            }
+            Write::Impression {
+                variation_id,
+                variant_id,
+                unit_id,
+                at,
+            } => {
+                sqlx::query(
+                    "INSERT INTO events (variation_id, variant_id, unit_id, kind, created_at) VALUES (?1, ?2, ?3, 'impression', ?4)",
+                )
+                .bind(variation_id)
+                .bind(variant_id)
+                .bind(unit_id)
+                .bind(at)
+                .execute(&mut *tx)
+                .await?;
+            }
+            Write::Conversion {
+                variation_id,
+                variant_id,
+                unit_id,
+                goal,
+                value,
+                at,
+            } => {
+                sqlx::query(
+                    "INSERT INTO events (variation_id, variant_id, unit_id, kind, goal, value, created_at)
+                     VALUES (?1, ?2, ?3, 'conversion', ?4, ?5, ?6)",
+                )
+                .bind(variation_id)
+                .bind(variant_id)
+                .bind(unit_id)
+                .bind(goal)
+                .bind(value)
+                .bind(at)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+    }
+    tx.commit().await
+}
+
+// ---------------------------------------------------------------------------
+// Statistics
+
+#[derive(Debug, Clone, FromRow)]
+struct VariantCountsRow {
+    variant_id: i64,
+    impressions: i64,
+    exposed_units: i64,
+    conversions: i64,
+    converted_units: i64,
+    value_sum: f64,
+}
+
+/// Per-variant counts. `goal = None` counts conversions of every goal.
+pub async fn variant_counts(
+    db: &Db,
+    variation_id: i64,
+    goal: Option<&str>,
+) -> Result<Vec<(i64, Counts)>> {
+    let rows: Vec<VariantCountsRow> = sqlx::query_as(
+        "SELECT x.id AS variant_id,
+            (SELECT COUNT(*) FROM events e WHERE e.variation_id = ?1 AND e.kind = 'impression' AND e.variant_id = x.id) AS impressions,
+            (SELECT COUNT(DISTINCT e.unit_id) FROM events e WHERE e.variation_id = ?1 AND e.kind = 'impression' AND e.variant_id = x.id) AS exposed_units,
+            (SELECT COUNT(*) FROM events e WHERE e.variation_id = ?1 AND e.kind = 'conversion' AND e.variant_id = x.id AND (?2 IS NULL OR e.goal = ?2)) AS conversions,
+            (SELECT COUNT(DISTINCT e.unit_id) FROM events e WHERE e.variation_id = ?1 AND e.kind = 'conversion' AND e.variant_id = x.id AND (?2 IS NULL OR e.goal = ?2)) AS converted_units,
+            (SELECT CAST(COALESCE(SUM(e.value), 0) AS REAL) FROM events e WHERE e.variation_id = ?1 AND e.kind = 'conversion' AND e.variant_id = x.id AND (?2 IS NULL OR e.goal = ?2)) AS value_sum
+         FROM variants x WHERE x.variation_id = ?1 ORDER BY x.position, x.id",
+    )
+    .bind(variation_id)
+    .bind(goal)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            (
+                r.variant_id,
+                Counts {
+                    impressions: r.impressions,
+                    exposed_units: r.exposed_units,
+                    conversions: r.conversions,
+                    converted_units: r.converted_units,
+                    value_sum: r.value_sum,
+                },
+            )
+        })
+        .collect())
+}
+
+pub async fn goals(db: &Db, variation_id: i64) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT goal FROM events WHERE variation_id = ?1 AND kind = 'conversion' AND goal IS NOT NULL ORDER BY goal",
+    )
+    .bind(variation_id)
+    .fetch_all(db)
+    .await
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct DailyRow {
+    pub day: String,
+    pub variant_id: i64,
+    /// Units whose first impression happened this day.
+    pub new_exposed: i64,
+    /// Units whose first conversion (for the goal) happened this day.
+    pub new_converted: i64,
+}
+
+/// Per-day counts of newly exposed and newly converted units, oldest first.
+/// Summed cumulatively they reproduce the unit-based conversion rate.
+pub async fn daily_counts(db: &Db, variation_id: i64, goal: Option<&str>) -> Result<Vec<DailyRow>> {
+    sqlx::query_as(
+        "SELECT day, variant_id, SUM(exposed) AS new_exposed, SUM(converted) AS new_converted FROM (
+            SELECT date(MIN(created_at) / 1000, 'unixepoch') AS day, variant_id, 1 AS exposed, 0 AS converted
+              FROM events WHERE variation_id = ?1 AND kind = 'impression' GROUP BY variant_id, unit_id
+            UNION ALL
+            SELECT date(MIN(created_at) / 1000, 'unixepoch') AS day, variant_id, 0 AS exposed, 1 AS converted
+              FROM events WHERE variation_id = ?1 AND kind = 'conversion' AND (?2 IS NULL OR goal = ?2)
+              GROUP BY variant_id, unit_id
+         ) GROUP BY day, variant_id ORDER BY day",
+    )
+    .bind(variation_id)
+    .bind(goal)
+    .fetch_all(db)
+    .await
+}
+
+/// Make a string usable as a slug/key: lowercase ascii, digits, `-` and `_`.
+pub fn slugify(input: &str) -> String {
+    let mut out = String::new();
+    for c in input.trim().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if (c == '-' || c == '_' || c.is_whitespace())
+            && !out.ends_with('-')
+            && !out.is_empty()
+        {
+            out.push(if c == '_' { '_' } else { '-' });
+        }
+    }
+    out.trim_end_matches(['-', '_']).to_owned()
+}
+
+pub fn valid_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 64
+        && key
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        && key
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+}
+
+/// Attribute names for context params follow JS identifier style (`userId`, `plan_tier`).
+pub fn valid_attribute(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-')
+}
+
+pub use engine::value_to_string;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slugs_and_keys() {
+        assert_eq!(slugify("  Hero Headline Test! "), "hero-headline-test");
+        assert_eq!(slugify("checkout_button"), "checkout_button");
+        assert!(valid_key("hero-1"));
+        assert!(!valid_key("-hero"));
+        assert!(!valid_key("Hero"));
+        assert!(valid_attribute("userId"));
+        assert!(!valid_attribute("user id"));
+    }
+}
