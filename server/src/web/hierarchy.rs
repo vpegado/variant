@@ -8,7 +8,7 @@ use maud::{Markup, html};
 use serde::Deserialize;
 
 use super::auth::CurrentUser;
-use super::ui::{self, Crumb};
+use super::ui::{self, Crumb, Lang};
 use super::{OrNotFound, WebResult, conflict_message};
 use crate::AppState;
 use crate::db::{self, Db, Organization, Service, Team};
@@ -337,6 +337,7 @@ pub async fn service_page(
                 (keys_section(&s.db, &service, None, None).await?)
             }
             (quickstart(&s.public_url))
+            (super::tokens::activity_section(&s.db, Some(service.id), None, "Agent activity", 20).await?)
         },
     ))
 }
@@ -586,7 +587,7 @@ variant.track({{ unitId: user.id, goal: "signup" }});"#
         section.card #quickstart {
             h2 { "Quickstart" }
             p.muted.small { "Install the TypeScript client from " code { "clients/typescript" } " and call the API with one of the keys above." }
-            (ui::code_block(&code))
+            (ui::code_block(&code, Lang::TypeScript))
         }
     }
 }

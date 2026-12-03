@@ -1,7 +1,10 @@
 //! Shared dashboard layout and widgets.
 
 use chrono::{TimeZone, Utc};
-use maud::{DOCTYPE, Markup, html};
+use maud::{DOCTYPE, Markup, PreEscaped, html};
+
+pub use super::highlight::Lang;
+use super::highlight::highlight;
 
 pub const HTMX_PATH: &str = "/assets/htmx-4.0.2.min.js";
 /// Stylesheet URL with a hash of its content, so browsers fetch it again
@@ -60,6 +63,7 @@ pub fn page(title: &str, user_email: Option<&str>, crumbs: &[Crumb], body: Marku
                     }
                     @if let Some(email) = user_email {
                         div.user {
+                            a href="/tokens" { "Access tokens" }
                             span.muted { (email) }
                             button.link hx-post="/logout" { "Sign out" }
                         }
@@ -120,10 +124,24 @@ pub fn fmt_signed_pct(x: f64) -> String {
     }
 }
 
-/// Inline JS-free code block.
-pub fn code_block(code: &str) -> Markup {
-    html! { pre.code { code { (code) } } }
+/// A syntax-highlighted code block (highlighted on the server) with a Copy button.
+pub fn code_block(code: &str, lang: Lang) -> Markup {
+    html! {
+        div.code-wrap {
+            button.copy type="button" onclick=(COPY_CODE) { "Copy" }
+            pre.code { code { (PreEscaped(highlight(code, lang))) } }
+        }
+    }
 }
+
+/// Copies the code block next to the button. `navigator.clipboard` needs a
+/// secure context, so plain-HTTP dashboards (e.g. on the LAN) fall back to
+/// `execCommand("copy")`.
+const COPY_CODE: &str = "const b = this, text = b.nextElementSibling.innerText; \
+const done = () => { b.textContent = 'Copied'; clearTimeout(b._t); b._t = setTimeout(() => b.textContent = 'Copy', 1500); }; \
+if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).then(done); } \
+else { const a = document.createElement('textarea'); a.value = text; a.style.position = 'fixed'; a.style.opacity = '0'; \
+document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); done(); }";
 
 #[cfg(test)]
 mod tests {

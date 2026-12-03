@@ -31,7 +31,7 @@ if (values.help || !values.key) {
 const client = new VariantClient({ baseUrl: values.url!, apiKey: values.key, onError: () => {} });
 let code: string;
 try {
-  code = generateTypes(await client.listVariations(), values.url);
+  code = generateTypes(await client.listVariations());
 } catch (e) {
   console.error(`variant-types: could not list variations from ${values.url}: ${(e as Error).message}`);
   process.exit(1);

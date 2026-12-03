@@ -1,0 +1,23 @@
+[
+  {
+    "key": "hero-headline",
+    "status": "running",
+    "payloadSchema": [
+      { "key": "headline", "type": "string", "required": true, "description": "Main heading" },
+      { "key": "sub", "type": "string", "description": "Line under the heading? Ends with a question mark?" },
+      { "key": "label", "type": "string", "default": "Buy \"now\"" },
+      { "key": "meta", "type": "json", "description": "Odd */ comment\n  with   spaces" },
+      { "key": "accent", "type": "color", "required": true, "default": "#ea580c" },
+      { "key": "max-items", "type": "number", "default": 2.5 },
+      { "key": "count", "type": "number", "default": 3 },
+      { "key": "on", "type": "boolean", "default": false }
+    ],
+    "variants": [
+      { "key": "control", "weight": 1, "isControl": true, "payload": {} },
+      { "key": "treatment", "weight": 1, "isControl": false, "payload": {} }
+    ]
+  },
+  { "key": "free", "status": "draft", "payloadSchema": [], "variants": [{ "key": "a", "weight": 1, "isControl": true, "payload": null }] },
+  { "key": "empty", "status": "draft", "payloadSchema": [], "variants": [] },
+  { "key": "free_2", "status": "draft", "payloadSchema": [{ "key": "x", "type": "string" }], "variants": [{ "key": "a-b", "weight": 1, "isControl": true, "payload": null }] }
+]

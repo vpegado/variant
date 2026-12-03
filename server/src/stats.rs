@@ -67,6 +67,21 @@ pub fn compare(control: &Counts, treatment: &Counts) -> Option<Comparison> {
     })
 }
 
+/// Units needed per variant to detect the difference between conversion rates
+/// `p1` (control) and `p2` with a two-sided test at α = 0.05 and 80 % power.
+/// `None` when the rates are equal or out of range.
+pub fn sample_size_per_variant(p1: f64, p2: f64) -> Option<u64> {
+    const Z_ALPHA: f64 = 1.959_964; // two-sided 5 %
+    const Z_POWER: f64 = 0.841_621; // 80 %
+    if !(0.0..=1.0).contains(&p1) || !(0.0..=1.0).contains(&p2) || p1 == p2 {
+        return None;
+    }
+    let mean = (p1 + p2) / 2.0;
+    let a = Z_ALPHA * (2.0 * mean * (1.0 - mean)).sqrt();
+    let b = Z_POWER * (p1 * (1.0 - p1) + p2 * (1.0 - p2)).sqrt();
+    Some(((a + b).powi(2) / (p2 - p1).powi(2)).ceil() as u64)
+}
+
 /// Standard normal CDF via the Abramowitz–Stegun erf approximation (|ε| < 1.5e-7).
 pub fn normal_cdf(x: f64) -> f64 {
     0.5 * (1.0 + erf(x / std::f64::consts::SQRT_2))
@@ -118,6 +133,14 @@ mod tests {
     fn small_differences_are_not_significant() {
         let cmp = compare(&counts(100, 10), &counts(100, 11)).unwrap();
         assert!(!cmp.significant(0.05));
+    }
+
+    #[test]
+    fn sample_size() {
+        // 10 % vs 12 %: the textbook answer is about 3,840 per group.
+        let n = sample_size_per_variant(0.10, 0.12).unwrap();
+        assert!((3800..=3900).contains(&n), "n = {n}");
+        assert_eq!(sample_size_per_variant(0.1, 0.1), None);
     }
 
     #[test]

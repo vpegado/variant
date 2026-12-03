@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "variant": {
+      "type": "http",
+      "url": "http://localhost:8080/mcp",
+      "headers": { "Authorization": "Bearer ${VARIANT_ACCESS_TOKEN}" }
+    }
+  }
+}

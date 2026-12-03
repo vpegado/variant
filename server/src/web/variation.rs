@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::auth::CurrentUser;
 use super::chart::{self, Series};
 use super::hierarchy::service_crumbs;
-use super::ui::{self, Crumb};
+use super::ui::{self, Crumb, Lang};
 use super::{OrNotFound, WebResult, conflict_message};
 use crate::AppState;
 use crate::db::{self, Db, Variation};
@@ -49,6 +49,7 @@ pub async fn page(
                 (overrides_section(&s.db, &v, None).await?)
             }
             (integration(&v, &s.public_url))
+            (super::tokens::activity_section(&s.db, None, Some(v.id), "Agent activity", 20).await?)
         },
     ))
 }
@@ -75,6 +76,10 @@ async fn head_section(db: &Db, v: &Variation, error: Option<&str>) -> WebResult<
                 @if let Some(t) = v.started_at { " · started " (ui::fmt_time(t)) }
                 @if let Some(t) = v.ended_at { " · ended " (ui::fmt_time(t)) }
                 @if let Some(w) = winner { " · winner " strong { (w.key) } " is served to everyone" }
+                @if !v.primary_goal.is_empty() { " · primary goal " code { (v.primary_goal) } }
+                @if let Some(token) = &v.created_by {
+                    " " span.tag.agent title="Created through the management API or MCP with this access token" { "created by " (token) }
+                }
             }
             (ui::error_box(error))
             form.status-controls hx-post={ "/variations/" (v.id) "/status" } hx-target="#variation-head" hx-swap="outerHTML" {
@@ -95,6 +100,7 @@ async fn head_section(db: &Db, v: &Variation, error: Option<&str>) -> WebResult<
                     div.stack {
                         label { "Name" input name="name" value=(v.name) maxlength="100"; }
                         label { "Description" textarea name="description" rows="2" { (v.description) } }
+                        label { "Primary goal" input name="primary_goal" value=(v.primary_goal) maxlength="100" placeholder="e.g. purchase"; }
                         button name="status" value="details" { "Save details" }
                     }
                 }
@@ -122,6 +128,7 @@ pub struct StatusForm {
     winner: Option<i64>,
     name: Option<String>,
     description: Option<String>,
+    primary_goal: Option<String>,
 }
 
 pub async fn set_status(
@@ -131,7 +138,7 @@ pub async fn set_status(
 ) -> WebResult<Markup> {
     let v = load(&s.db, id).await?;
     let variants = db::list_variants(&s.db, id).await?;
-    let invalid = invalid_variants(&v.schema(), &variants);
+    let start_problem = crate::manage::start_problem(&v.schema(), &variants);
     let error: Option<String> = if form.status == "details" {
         let name = form.name.as_deref().unwrap_or_default().trim();
         if name.is_empty() {
@@ -142,6 +149,7 @@ pub async fn set_status(
                 id,
                 name,
                 form.description.as_deref().unwrap_or_default().trim(),
+                form.primary_goal.as_deref().unwrap_or_default().trim(),
             )
             .await?;
             None
@@ -149,17 +157,9 @@ pub async fn set_status(
     } else {
         match Status::parse(&form.status) {
             None => Some("Unknown status.".into()),
-            Some(Status::Running) if !variants.iter().any(|x| x.weight > 0) => {
-                Some("Add at least one variant with a weight above 0 before starting.".into())
+            Some(Status::Running) if start_problem.is_some() => {
+                start_problem.map(|p| format!("Cannot start yet: {p}."))
             }
-            Some(Status::Running) if !invalid.is_empty() => Some(format!(
-                "Fix the payloads before starting: {}.",
-                invalid
-                    .iter()
-                    .map(|(key, problems)| format!("{key}: {}", problems.join(", ")))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            )),
             Some(Status::Completed)
                 if !form
                     .winner
@@ -468,10 +468,12 @@ async fn variants_table(
                                                 }
                                             }
                                         }
-                                        span.field-meta {
-                                            (f.kind.as_str())
-                                            @if f.required { " · required" }
-                                            @if f.has_default() { " · default " (schema::format_input(&f.default)) }
+                                        @if f.required || f.has_default() {
+                                            span.field-meta {
+                                                @if f.required { "required" }
+                                                @if f.required && f.has_default() { " · " }
+                                                @if f.has_default() { "default " (schema::format_input(&f.default)) }
+                                            }
                                         }
                                     }
                                 }
@@ -483,6 +485,7 @@ async fn variants_table(
                                 }
                             }
                             th.col-status title="Payload matches the fields" { "Check" }
+                            th.col-delete { span.visually-hidden { "Delete" } }
                         }
                     }
                     tbody {
@@ -503,9 +506,6 @@ async fn variants_table(
                                             button.link type="button" title="Use as the control variant"
                                                 hx-post={ (base) "/variants/" (x.id) "/control" } hx-target="#variants" hx-swap="outerMorph" { "make control" }
                                         }
-                                        button.link.danger type="button" title={ "Delete variant " (x.key) }
-                                            hx-delete={ (base) "/variants/" (x.id) } hx-target="#variants" hx-swap="outerMorph"
-                                            hx-confirm={ "Delete variant “" (x.key) "” and its data?" } { "delete" }
                                     }
                                 }
                                 td.col-name { input #{ "v" (x.id) "-name" } name="name" value=(x.name) maxlength="100" aria-label={ "Name of " (x.key) }; }
@@ -535,12 +535,17 @@ async fn variants_table(
                                         span.invalid title=(problems.join("\n")) { "⚠ " (problems.len()) }
                                     }
                                 }
+                                td.col-delete {
+                                    button.link.danger.icon type="button" title={ "Delete variant " (x.key) } aria-label={ "Delete variant " (x.key) }
+                                        hx-delete={ (base) "/variants/" (x.id) } hx-target="#variants" hx-swap="outerMorph"
+                                        hx-confirm={ "Delete variant “" (x.key) "” and its data?" } { "×" }
+                                }
                             }
                         }
                     }
                     tfoot {
                         tr.add-row {
-                            td colspan=(3 + schema.len().max(1) + usize::from(!locked) + 1) {
+                            td colspan=(4 + schema.len().max(1) + usize::from(!locked) + 1) {
                                 div.add-row-actions {
                                     button.primary type="button" onclick="document.getElementById('add-variant-dialog').showModal()" { "+ Variant" }
                                 }
@@ -700,19 +705,6 @@ fn parse_payload(raw: &str) -> Result<String, String> {
 }
 
 /// Problems per variant key, for every variant whose payload does not fit the schema.
-fn invalid_variants(schema: &[Field], variants: &[db::Variant]) -> Vec<(String, Vec<String>)> {
-    variants
-        .iter()
-        .filter_map(|x| {
-            let problems = schema::validate(
-                schema,
-                &serde_json::from_str(&x.payload).unwrap_or(Value::Null),
-            );
-            (!problems.is_empty()).then(|| (x.key.clone(), problems))
-        })
-        .collect()
-}
-
 /// Submitted form fields, in order (names repeat across the table's inputs).
 struct FormFields(Vec<(String, String)>);
 
@@ -1264,8 +1256,8 @@ curl -X POST {public_url}/api/v1/events \
         section.card #integration {
             h2 { "Integration" }
             div.grid2 {
-                div { h3 { "TypeScript" } (ui::code_block(&ts)) }
-                div { h3 { "HTTP" } (ui::code_block(&curl)) }
+                div { h3 { "TypeScript" } (ui::code_block(&ts, Lang::TypeScript)) }
+                div { h3 { "HTTP" } (ui::code_block(&curl, Lang::Shell)) }
             }
         }
     }

@@ -3,6 +3,8 @@
 pub mod auth;
 mod chart;
 mod hierarchy;
+mod highlight;
+mod tokens;
 pub mod ui;
 mod variation;
 
@@ -92,6 +94,8 @@ pub fn router(state: AppState) -> Router<AppState> {
         )
         .route("/variations/{id}/stats", get(variation::stats))
         .route("/variations/{id}/reset", post(variation::reset))
+        .route("/tokens", get(tokens::page).post(tokens::create))
+        .route("/tokens/{id}", delete(tokens::revoke))
         .layer(from_fn_with_state(state, auth::require_user));
 
     Router::new()

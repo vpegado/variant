@@ -1,8 +1,12 @@
 //! Variant: a self-hosted A/B testing service.
 
 pub mod api;
+pub mod codegen;
 pub mod db;
 pub mod engine;
+pub mod manage;
+pub mod manage_api;
+pub mod mcp;
 pub mod schema;
 pub mod seed;
 pub mod stats;
@@ -24,6 +28,8 @@ pub fn app(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .merge(api::router())
+        .merge(manage_api::router())
+        .merge(mcp::router())
         .merge(web::router(state.clone()))
         .layer(tower_http::trace::TraceLayer::new_for_http())
         .with_state(state)

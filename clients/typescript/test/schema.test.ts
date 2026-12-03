@@ -86,7 +86,6 @@ test("generateTypes", () => {
       },
       { key: "free", status: "draft", payloadSchema: [], variants: [{ key: "a", weight: 1, isControl: true, payload: null }] },
     ],
-    "http://localhost:8080",
   );
   assert.match(code, /"hero-headline": \{\n    variant: "control" \| "treatment";/);
   assert.match(code, /\/\*\* Main heading. \*\/\n      headline: string;/);
@@ -102,4 +101,12 @@ test("generateTypes", () => {
   assert.ok(!code.includes('"free": ['), "no runtime schema for free-form variations");
   // Sorted by key so regeneration is stable.
   assert.ok(code.indexOf('"free"') < code.indexOf('"hero-headline"'));
+});
+
+test("generateTypes matches the shared fixture (also checked by the server's generator)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const dir = new URL("./fixtures/", import.meta.url);
+  const input = JSON.parse(await readFile(new URL("types.input.json", dir), "utf8"));
+  const expected = await readFile(new URL("types.expected.ts.txt", dir), "utf8");
+  assert.equal(generateTypes(input), expected);
 });

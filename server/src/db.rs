@@ -423,6 +423,9 @@ pub struct Variation {
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub ended_at: Option<i64>,
+    pub primary_goal: String,
+    /// Name of the access token that created it (made by an agent or script).
+    pub created_by: Option<String>,
 }
 
 impl Variation {
@@ -470,7 +473,7 @@ pub struct Override {
     pub variant_key: String,
 }
 
-const VARIATION_COLUMNS: &str = "id, service_id, key, name, description, status, traffic_percent, targeting, payload_schema, salt, winner_variant_id, created_at, started_at, ended_at";
+const VARIATION_COLUMNS: &str = "id, service_id, key, name, description, status, traffic_percent, targeting, payload_schema, salt, winner_variant_id, created_at, started_at, ended_at, primary_goal, created_by";
 
 pub async fn list_variation_summaries(db: &Db, service_id: i64) -> Result<Vec<VariationSummary>> {
     sqlx::query_as(
@@ -543,13 +546,17 @@ pub async fn update_variation_details(
     id: i64,
     name: &str,
     description: &str,
+    primary_goal: &str,
 ) -> Result<()> {
-    sqlx::query("UPDATE variations SET name = ?1, description = ?2 WHERE id = ?3")
-        .bind(name)
-        .bind(description)
-        .bind(id)
-        .execute(db)
-        .await?;
+    sqlx::query(
+        "UPDATE variations SET name = ?1, description = ?2, primary_goal = ?3 WHERE id = ?4",
+    )
+    .bind(name)
+    .bind(description)
+    .bind(primary_goal)
+    .bind(id)
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -1078,4 +1085,236 @@ mod tests {
         assert!(valid_attribute("userId"));
         assert!(!valid_attribute("user id"));
     }
+}
+
+// ---------------------------------------------------------------------------
+// Lookups by key (management API)
+
+pub async fn find_variation_by_key(
+    db: &Db,
+    service_id: i64,
+    key: &str,
+) -> Result<Option<Variation>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {VARIATION_COLUMNS} FROM variations WHERE service_id = ?1 AND key = ?2"
+    )))
+    .bind(service_id)
+    .bind(key)
+    .fetch_optional(db)
+    .await
+}
+
+pub async fn set_variation_created_by(db: &Db, id: i64, token_name: &str) -> Result<()> {
+    sqlx::query("UPDATE variations SET created_by = ?1 WHERE id = ?2")
+        .bind(token_name)
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Whether a variant has any impressions or conversions.
+pub async fn variant_has_data(db: &Db, variant_id: i64) -> Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE variant_id = ?1)")
+        .bind(variant_id)
+        .fetch_one(db)
+        .await
+}
+
+pub async fn all_services(db: &Db) -> Result<Vec<ServicePath>> {
+    sqlx::query_as(
+        "SELECT s.id, s.name, s.description, s.team_id, t.slug AS team_slug, t.name AS team_name,
+                o.id AS org_id, o.slug AS org_slug, o.name AS org_name, s.slug
+         FROM services s JOIN teams t ON t.id = s.team_id JOIN organizations o ON o.id = t.organization_id
+         ORDER BY o.slug, t.slug, s.slug",
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// A service with its place in the hierarchy, e.g. `acme/web/storefront`.
+#[derive(Debug, Clone, FromRow)]
+pub struct ServicePath {
+    pub id: i64,
+    pub name: String,
+    pub slug: String,
+    pub description: String,
+    pub team_id: i64,
+    pub team_slug: String,
+    pub team_name: String,
+    pub org_id: i64,
+    pub org_slug: String,
+    pub org_name: String,
+}
+
+impl ServicePath {
+    pub fn path(&self) -> String {
+        format!("{}/{}/{}", self.org_slug, self.team_slug, self.slug)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Access tokens (management API / MCP)
+
+pub const ACCESS_TOKEN_PREFIX: &str = "vpat_";
+
+#[derive(Debug, Clone, FromRow)]
+pub struct AccessToken {
+    pub id: i64,
+    pub user_id: i64,
+    pub name: String,
+    pub prefix: String,
+    pub scopes: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+}
+
+impl AccessToken {
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.scopes.split(',').any(|s| s == scope)
+    }
+}
+
+const TOKEN_COLUMNS: &str =
+    "id, user_id, name, prefix, scopes, created_at, last_used_at, revoked_at";
+
+pub async fn list_access_tokens(db: &Db, user_id: i64) -> Result<Vec<AccessToken>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {TOKEN_COLUMNS} FROM access_tokens WHERE user_id = ?1
+         ORDER BY revoked_at IS NOT NULL, created_at DESC"
+    )))
+    .bind(user_id)
+    .fetch_all(db)
+    .await
+}
+
+/// Create a token and return its plaintext; it is never stored and cannot be shown again.
+pub async fn create_access_token(
+    db: &Db,
+    user_id: i64,
+    name: &str,
+    scopes: &[&str],
+) -> Result<String> {
+    let token = format!("{ACCESS_TOKEN_PREFIX}{}", random_token());
+    let prefix: String = token.chars().take(12).collect();
+    sqlx::query(
+        "INSERT INTO access_tokens (user_id, name, prefix, token_hash, scopes, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )
+    .bind(user_id)
+    .bind(name)
+    .bind(prefix)
+    .bind(sha256_hex(&token))
+    .bind(scopes.join(","))
+    .bind(now_ms())
+    .execute(db)
+    .await?;
+    Ok(token)
+}
+
+pub async fn revoke_access_token(db: &Db, user_id: i64, id: i64) -> Result<()> {
+    sqlx::query("UPDATE access_tokens SET revoked_at = ?1 WHERE id = ?2 AND user_id = ?3 AND revoked_at IS NULL")
+        .bind(now_ms())
+        .bind(id)
+        .bind(user_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Look up a live token, recording (at most once a minute) that it was used.
+pub async fn authenticate_access_token(db: &Db, token: &str) -> Result<Option<AccessToken>> {
+    let hash = sha256_hex(token);
+    let found: Option<AccessToken> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {TOKEN_COLUMNS} FROM access_tokens WHERE token_hash = ?1 AND revoked_at IS NULL"
+    )))
+    .bind(&hash)
+    .fetch_optional(db)
+    .await?;
+    if found.is_some() {
+        let now = now_ms();
+        sqlx::query("UPDATE access_tokens SET last_used_at = ?1 WHERE token_hash = ?2 AND (last_used_at IS NULL OR last_used_at < ?3)")
+            .bind(now)
+            .bind(&hash)
+            .bind(now - 60_000)
+            .execute(db)
+            .await?;
+    }
+    Ok(found)
+}
+
+// ---------------------------------------------------------------------------
+// Audit log
+
+#[derive(Debug, Clone, FromRow)]
+pub struct AuditEntry {
+    pub id: i64,
+    pub at: i64,
+    pub token_name: String,
+    pub user_email: Option<String>,
+    pub action: String,
+    pub summary: String,
+    pub service_id: Option<i64>,
+    pub variation_id: Option<i64>,
+}
+
+pub struct NewAudit<'a> {
+    pub user_id: i64,
+    pub token_name: &'a str,
+    pub action: &'a str,
+    pub summary: &'a str,
+    pub service_id: Option<i64>,
+    pub variation_id: Option<i64>,
+}
+
+pub async fn audit(db: &Db, entry: NewAudit<'_>) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO audit_log (at, user_id, token_name, action, summary, service_id, variation_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )
+    .bind(now_ms())
+    .bind(entry.user_id)
+    .bind(entry.token_name)
+    .bind(entry.action)
+    .bind(entry.summary)
+    .bind(entry.service_id)
+    .bind(entry.variation_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Newest first. Filter by service or variation, or neither for everything.
+pub async fn list_audit(
+    db: &Db,
+    service_id: Option<i64>,
+    variation_id: Option<i64>,
+    limit: i64,
+) -> Result<Vec<AuditEntry>> {
+    sqlx::query_as(
+        "SELECT a.id, a.at, a.token_name, u.email AS user_email, a.action, a.summary, a.service_id, a.variation_id
+         FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
+         WHERE (?1 IS NULL OR a.service_id = ?1) AND (?2 IS NULL OR a.variation_id = ?2)
+         ORDER BY a.at DESC, a.id DESC LIMIT ?3",
+    )
+    .bind(service_id)
+    .bind(variation_id)
+    .bind(limit)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn set_variant_position(
+    db: &Db,
+    variation_id: i64,
+    key: &str,
+    position: i64,
+) -> Result<()> {
+    sqlx::query("UPDATE variants SET position = ?1 WHERE variation_id = ?2 AND key = ?3")
+        .bind(position)
+        .bind(variation_id)
+        .bind(key)
+        .execute(db)
+        .await?;
+    Ok(())
 }

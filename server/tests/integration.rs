@@ -597,7 +597,10 @@ async fn payloads_are_locked_while_running_and_validated() {
         ),
     )
     .await;
-    assert!(body.contains("Fix the payloads before starting"), "{body}");
+    assert!(
+        body.contains("Cannot start yet: fix the payloads first"),
+        "{body}"
+    );
 
     // Removing the field also strips it from payloads; the experiment can resume.
     let (_, _, body) = send(

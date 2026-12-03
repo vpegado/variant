@@ -97,8 +97,8 @@ description. A `color` is a `#rrggbb` string, edited with a color picker.
 
 - **Dashboard:** variants are edited as one table. Rows are variants; columns
   are Name, Weight and one column per payload field. Each column heading shows
-  the field's name, type, whether it is required and its default; its ✎ icon
-  opens a dialog to change them and × removes the field. The **+** after the
+  the field's name, whether it is required and its default; its ✎ icon opens
+  a dialog to change them (and the type) and × removes the field. The **+** after the
   last heading and the **+ Variant** button below the table open dialogs to
   add a field or a variant. A row saves when you leave a changed cell. Renaming a field
   moves its values; changing its type converts the values that can be
@@ -232,6 +232,116 @@ await variant.flush(); // in serverless handlers, before returning
   errors, and sent with `sendBeacon` when a browser tab is hidden or closed.
 - `browserUnitId()` returns a stable anonymous id stored in `localStorage`.
 
+### Agent skills
+
+The package ships two [Agent Skills](https://agentskills.io) for coding
+agents (Claude Code and others):
+
+| Skill | Teaches the agent to |
+|-------|----------------------|
+| `skills/variant-ab-testing` | add Variant to an app: setup and generated types, stable unit ids, fallbacks, impressions, conversions and `flush()` |
+| `skills/variant-experiments` | design, create, launch and read experiments with the [MCP tools](#agents-mcp-and-the-management-api): hypothesis and primary goal, drafts first, launching only on the user's go-ahead, honest reading of results |
+
+Install them into a project by copying the folders to the agent's skills directory:
+
+```sh
+mkdir -p .claude/skills
+cp -r node_modules/@variant/client/skills/* .claude/skills/
+```
+
+## Agents, MCP and the management API
+
+Agents and scripts can create organizations, teams, services and variations,
+start and stop experiments, and read results. They do this as a dashboard
+user, with a **personal access token** (`vpat_…`) created under **Access
+tokens** in the dashboard. Service API keys (`vk_…`) can't change anything,
+because they may end up in browsers.
+
+A token has scopes. `read` is always included:
+
+| Scope    | Allows |
+|----------|--------|
+| `read`   | listing services, variations, results, activity, and generating types |
+| `write`  | creating organizations, teams, services, context parameters, API keys and draft variations, and editing variations |
+| `launch` | starting, pausing, completing and reopening experiments, which affects real users |
+
+Leave `launch` off and an agent can prepare an experiment as a draft, while a
+person presses Start. Every change made with a token is written to an audit
+log. The dashboard shows it under **Agent activity** on the service and
+variation pages, and on the Access tokens page. Variations created with a
+token carry a "created by …" badge.
+
+### MCP server
+
+`/mcp` is an [MCP](https://modelcontextprotocol.io) server. It uses the
+Streamable HTTP transport, keeps no sessions and answers in JSON.
+
+```sh
+claude mcp add --transport http variant http://localhost:8080/mcp \
+  --header "Authorization: Bearer vpat_…"
+```
+
+To share it with a team, commit a `.mcp.json` and let each person set
+`VARIANT_ACCESS_TOKEN` (see `examples/nextjs-shop/.mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "variant": {
+      "type": "http",
+      "url": "http://localhost:8080/mcp",
+      "headers": { "Authorization": "Bearer ${VARIANT_ACCESS_TOKEN}" }
+    }
+  }
+}
+```
+
+| Tool | What it does |
+|------|--------------|
+| `list_services`, `get_service` | the hierarchy, a service's context parameters, variations and API keys |
+| `create_organization`, `create_team`, `create_service` | create the hierarchy; `create_service` also returns an API key for the app (shown once) |
+| `add_context_parameter`, `create_api_key` | declare an attribute apps send, and make another app key |
+| `get_variation` | fields, variants, targeting, status, and whether it can start |
+| `upsert_variation` | create a variation as a draft, or bring it to a given state (described below) |
+| `set_variation_status` | start, pause, complete with a winner, or reopen (`launch` scope) |
+| `get_results` | per-variant rates, uplift and p-value against control, and a verdict with the sample size still needed |
+| `generate_types` | the same TypeScript `variant-types` writes |
+| `list_activity` | recent changes made with tokens |
+
+`upsert_variation` is declarative and idempotent. Every argument besides the
+service and key is optional, and anything left out keeps its value.
+`fields`, `variants` and `targeting` replace the current lists. Problems come
+back as tool errors that say how to fix them, for example: "“colour” is not a
+field (fields: label, color)". It also enforces these rules:
+
+- **While running:** payloads, fields and the set of variants are locked, as in
+  the dashboard.
+- **Collected data:** variants that have data are never removed.
+- **Starting:** fails until every payload is valid.
+
+### REST management API
+
+The same operations live under `/api/v1/manage` and use the same token. The
+OpenAPI spec is at `/api/v1/manage/openapi.json`. A service is addressed by its
+id or by its URL-encoded path:
+
+```sh
+curl -X PUT http://localhost:8080/api/v1/manage/services/acme%2Fweb%2Fstorefront/variations/free-shipping \
+  -H "Authorization: Bearer $VARIANT_ACCESS_TOKEN" \
+  -d '{"primaryGoal":"purchase","fields":[{"key":"banner","type":"string"}],
+       "variants":[{"key":"control"},{"key":"banner","payload":{"banner":"Free shipping over 500 kr"}}]}'
+```
+
+| Method and path | Scope |
+|-----------------|-------|
+| `GET /services`, `GET /services/{service}` | read |
+| `POST /organizations`, `POST /teams`, `POST /services` | write |
+| `POST /services/{service}/context-parameters`, `POST /services/{service}/api-keys` | write |
+| `GET /services/{service}/types` (TypeScript), `GET /activity`, `GET /services/{service}/activity` | read |
+| `GET`/`PUT /services/{service}/variations/{key}` | read / write |
+| `POST /services/{service}/variations/{key}/status` | launch |
+| `GET /services/{service}/variations/{key}/results?goal=` | read |
+
 ## Statistics
 
 Per variant the dashboard shows impressions, exposed units (distinct units
@@ -256,5 +366,8 @@ cd examples/nextjs-shop && npm run build
 - Dashboard passwords use Argon2id. Sessions are HttpOnly cookies, and the
   dashboard refuses state-changing requests without htmx's `HX-Request`
   header, which acts as a CSRF guard.
-- Every dashboard user can manage every organization. Per-organization roles
-  are not implemented yet.
+- Access tokens for the management API and MCP are also stored as SHA-256
+  hashes, belong to a user, carry scopes, and can be revoked. `/mcp` refuses
+  browser requests from other origins.
+- Every dashboard user can manage every organization, and so can their tokens.
+  Per-organization roles are not implemented yet.
