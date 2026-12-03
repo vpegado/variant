@@ -157,7 +157,7 @@ pub async fn seed_demo(pool: &Db, api_key: Option<&str>) -> anyhow::Result<Seede
             "cta-color" => vec![
                 field(
                     "color",
-                    FieldType::String,
+                    FieldType::Color,
                     true,
                     json!("#1f2937"),
                     "Button background",

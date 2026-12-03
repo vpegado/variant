@@ -5,6 +5,8 @@ const TS_TYPES: Record<FieldType, string> = {
   string: "string",
   number: "number",
   boolean: "boolean",
+  /** "#rrggbb" */
+  color: "string",
   json: "unknown",
 };
 

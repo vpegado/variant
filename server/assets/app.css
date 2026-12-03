@@ -232,7 +232,7 @@ table.variants-table { border-collapse: separate; border-spacing: 0; width: 100%
 .variants-table .col-name { min-width: 6.5rem; }
 .variants-table .col-weight { width: 4.5rem; min-width: 4.5rem; }
 .variants-table .col-field { min-width: 8.5rem; }
-.variants-table .col-add { min-width: 8.5rem; }
+.variants-table .col-add { width: 1%; text-align: center; }
 .variants-table thead th.col-add { background: transparent; border-left: 1px dashed var(--border); }
 .variants-table td.col-add { border-left: 1px dashed var(--border); }
 .variants-table .col-status { width: 3rem; text-align: center; }
@@ -245,15 +245,23 @@ table.variants-table { border-collapse: separate; border-spacing: 0; width: 100%
 /* Column headings */
 .field-head { display: flex; flex-direction: column; gap: 0.25rem; }
 .field-head-row { display: flex; gap: 0.25rem; align-items: center; }
-.field-head .field-key { font-family: var(--mono); font-weight: 600; color: var(--text); }
-.field-head select { flex: 1 1 auto; min-width: 0; padding-right: 0.2rem; }
-.field-head .field-default { font-size: 0.78rem; }
 .field-name { font-weight: 600; background: none; padding: 0; color: var(--text); font-size: 0.86rem; }
 .field-meta { font-size: 0.75rem; color: var(--text-2); }
-.req-toggle { flex-direction: row; align-items: center; gap: 0.15rem; font-size: 0.72rem; white-space: nowrap; }
-.req-toggle input { width: auto; margin: 0; }
-.remove-col { font-size: 1.1rem; line-height: 1; padding: 0 0.15rem; }
-.add-col { padding: 0.25rem 0.6rem; font-weight: 600; }
+.field-head-row .field-name { flex: 1; }
+.field-icons { display: inline-flex; gap: 0.15rem; margin-left: auto; }
+.variants-table button.icon { font-size: 1rem; line-height: 1; padding: 0.1rem 0.25rem; border-radius: 4px; color: var(--text-2); }
+.variants-table button.icon:hover { background: var(--surface); text-decoration: none; color: var(--text); }
+.variants-table button.icon.danger { color: var(--danger); }
+.add-col { padding: 0.2rem 0.65rem; font-weight: 600; font-size: 1rem; }
+/* Color cells: swatch, hex code, clear */
+.color-cell { display: flex; align-items: center; gap: 0.4rem; min-height: 2rem; }
+.variants-table .color-cell input.swatch { width: 2.4rem; height: 2rem; padding: 0.15rem; flex: 0 0 auto; cursor: pointer; background: var(--surface); }
+.color-cell .hex { background: none; padding: 0; font-size: 0.8rem; }
+.color-cell.unset .swatch { opacity: 0.35; }
+.color-cell.unset .hex { color: var(--text-2); font-family: inherit; }
+.color-cell .clear { font-size: 1rem; line-height: 1; color: var(--text-2); }
+td.invalid .color-cell input.swatch { border-color: var(--danger); }
+
 /* Validation */
 td.invalid input, td.invalid select, td.invalid textarea { border-color: var(--danger); background: var(--error-bg); }
 tr.row-error td { background: var(--error-bg); }
@@ -263,10 +271,6 @@ tr.row-error td { background: var(--error-bg); }
 .add-row-actions { display: flex; align-items: center; gap: 0.75rem; }
 .schema-hint { margin: 0.75rem 0 0; }
 input:disabled, select:disabled, textarea:disabled { opacity: 0.65; cursor: not-allowed; }
-/* Keep the variant column visible while the table scrolls sideways. */
-.variants-table .col-variant { position: sticky; left: 0; z-index: 1; background: var(--surface); }
-.variants-table thead th.col-variant { background: var(--surface-2); z-index: 2; }
-tr.row-error td.col-variant { background: var(--error-bg); }
 
 /* Conditions */
 ul.conditions { list-style: none; padding: 0; margin: 0 0 0.5rem; }
@@ -281,12 +285,22 @@ ul.conditions li button { margin-left: auto; }
 pre.code { background: var(--code-bg); padding: 0.8rem 1rem; border-radius: 8px; overflow-x: auto; margin: 0; font-size: 0.82rem; line-height: 1.55; }
 pre.code code { background: none; padding: 0; }
 
+/* Dialogs */
+dialog.modal { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 1.1rem 1.25rem; width: min(26rem, calc(100vw - 2rem)); box-shadow: 0 10px 40px rgb(0 0 0 / 0.25); }
+dialog.modal::backdrop { background: rgb(0 0 0 / 0.45); }
+dialog.modal h3 { margin: 0; }
+dialog.modal form.stack { margin: 0; max-width: none; gap: 0.75rem; }
+dialog.modal p { margin: 0; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.25rem; }
+
 /* Phones and narrow windows */
 @media (max-width: 720px) {
   .topbar { padding: 0.6rem 1rem; }
   /* Brand and sign-out share the first line; the breadcrumb gets its own. */
   .crumbs { order: 3; flex-basis: 100%; gap: 0.35rem; font-size: 0.9rem; }
   .user .muted { display: none; }
+  /* iOS zooms into inputs smaller than 16px when they get focus. */
+  input, select, textarea, .variants-table input, .variants-table select, .variants-table textarea { font-size: 16px; }
   main { padding: 1rem 0.75rem; }
   .card { padding: 0.9rem 0.85rem; }
   /* Wide tables scroll inside their card instead of widening the page. */

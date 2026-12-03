@@ -16,13 +16,16 @@ pub enum FieldType {
     Boolean,
     /// Any JSON value (object, array…), typed as `unknown` in TypeScript.
     Json,
+    /// A `#rrggbb` color string, edited with a color picker.
+    Color,
 }
 
 impl FieldType {
-    pub const ALL: [FieldType; 4] = [
+    pub const ALL: [FieldType; 5] = [
         FieldType::String,
         FieldType::Number,
         FieldType::Boolean,
+        FieldType::Color,
         FieldType::Json,
     ];
 
@@ -32,6 +35,7 @@ impl FieldType {
             FieldType::Number => "number",
             FieldType::Boolean => "boolean",
             FieldType::Json => "json",
+            FieldType::Color => "color",
         }
     }
 
@@ -45,11 +49,13 @@ impl FieldType {
             FieldType::Number => v.is_number(),
             FieldType::Boolean => v.is_boolean(),
             FieldType::Json => true,
+            FieldType::Color => v.as_str().is_some_and(is_color),
         }
     }
 
     fn of(v: &Value) -> Self {
         match v {
+            Value::String(s) if is_color(s) => FieldType::Color,
             Value::String(_) => FieldType::String,
             Value::Number(_) => FieldType::Number,
             Value::Bool(_) => FieldType::Boolean,
@@ -85,6 +91,11 @@ impl Field {
 }
 
 pub type Schema = Vec<Field>;
+
+/// `#rrggbb`, the format of `<input type="color">`.
+pub fn is_color(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
 
 /// Field keys must be identifiers so they map cleanly to TypeScript properties.
 pub fn valid_field_key(key: &str) -> bool {
@@ -169,6 +180,20 @@ pub fn parse_input(kind: FieldType, raw: &str) -> Result<Option<Value>, String> 
             "false" => Ok(Some(Value::Bool(false))),
             _ => Err(format!("“{raw}” is not true or false")),
         },
+        FieldType::Color => {
+            // Accept #rgb shorthand too; store the lowercase #rrggbb form.
+            let hex = raw.strip_prefix('#').unwrap_or(raw);
+            let full = match hex.len() {
+                3 => hex.chars().flat_map(|c| [c, c]).collect(),
+                _ => hex.to_owned(),
+            };
+            let color = format!("#{}", full.to_ascii_lowercase());
+            if is_color(&color) {
+                Ok(Some(Value::String(color)))
+            } else {
+                Err(format!("“{raw}” is not a color like #ea580c"))
+            }
+        }
         FieldType::Json => serde_json::from_str(raw)
             .map(Some)
             .map_err(|e| format!("invalid JSON: {e}")),
@@ -301,6 +326,17 @@ mod tests {
             Ok(Some(json!({"a": [1]})))
         );
         assert!(parse_input(FieldType::Json, "{").is_err());
+        assert_eq!(
+            parse_input(FieldType::Color, "#EA580C"),
+            Ok(Some(json!("#ea580c")))
+        );
+        assert_eq!(
+            parse_input(FieldType::Color, "f0a"),
+            Ok(Some(json!("#ff00aa")))
+        );
+        assert!(parse_input(FieldType::Color, "orange").is_err());
+        assert!(FieldType::Color.accepts(&json!("#1f2937")));
+        assert!(!FieldType::Color.accepts(&json!("red")));
         assert_eq!(format_input(&json!({"a": 1})), "{\"a\":1}");
     }
 
@@ -319,6 +355,7 @@ mod tests {
                 field("n", FieldType::Number, false, Value::Null),
             ]
         );
+        assert_eq!(infer(&[json!({"bg": "#ffffff"})])[0].kind, FieldType::Color);
         let schema = infer(&[json!({"headline": "A"}), json!({"headline": "B"})]);
         assert!(schema[0].required);
     }

@@ -91,14 +91,16 @@ running or paused.
 ## Payload schemas
 
 Each variation can define a **payload schema**: the fields every variant's
-payload has. Each field has a name, a type (`string`, `number`, `boolean` or
-`json`), whether it is required, an optional default, and a description.
+payload has. Each field has a name, a type (`string`, `number`, `boolean`,
+`color` or `json`), whether it is required, an optional default, and a
+description. A `color` is a `#rrggbb` string, edited with a color picker.
 
 - **Dashboard:** variants are edited as one table. Rows are variants; columns
-  are Name, Weight and one column per payload field. Each field is named, typed,
-  marked required and given a default in its column heading. The last heading
-  adds a field and the last row adds a variant. A row saves when you leave a
-  changed cell, and a heading when you leave a changed input. Renaming a field
+  are Name, Weight and one column per payload field. Each column heading shows
+  the field's name, type, whether it is required and its default; its ✎ icon
+  opens a dialog to change them and × removes the field. The **+** after the
+  last heading and the **+ Variant** button below the table open dialogs to
+  add a field or a variant. A row saves when you leave a changed cell. Renaming a field
   moves its values; changing its type converts the values that can be
   converted. Cells that are missing a required value or have the wrong type are
   highlighted, and the experiment cannot start until every row is valid. Values

@@ -433,19 +433,12 @@ async fn variants_table(
     let has_payloads = variants
         .iter()
         .any(|x| serde_json::from_str::<Value>(&x.payload).is_ok_and(|p| p.is_object()));
-    let types_select = |name: &str, selected: FieldType, disabled: bool| {
-        html! {
-            select name=(name) aria-label="Type" disabled[disabled] {
-                @for t in FieldType::ALL { option value=(t.as_str()) selected[t == selected] { (t.as_str()) } }
-            }
-        }
-    };
     Ok(html! {
         section.card #variants {
             div.section-head {
                 h2 { "Variants" }
                 span.muted.small {
-                    "Rows are variants, columns are payload fields. Edit a cell or heading and it saves when you leave it."
+                    "Rows are variants, columns are payload fields. A cell saves when you leave it."
                 }
             }
             (ui::error_box(error))
@@ -461,48 +454,32 @@ async fn variants_table(
                                 th.col-field { "Payload (free-form JSON)" }
                             }
                             @for (i, f) in schema.iter().enumerate() {
-                                @if locked {
-                                    th.col-field title=(f.description) {
-                                        div.field-head {
+                                th.col-field title=(f.description) {
+                                    div.field-head {
+                                        div.field-head-row {
                                             code.field-name { (f.key) }
-                                            span.field-meta {
-                                                (f.kind.as_str())
-                                                @if f.required { " · required" }
-                                                @if f.has_default() { " · default " (schema::format_input(&f.default)) }
+                                            @if !locked {
+                                                span.field-icons {
+                                                    button.link.icon type="button" title={ "Edit field " (f.key) } aria-label={ "Edit field " (f.key) }
+                                                        onclick={ "document.getElementById('edit-field-" (i) "').showModal()" } { "✎" }
+                                                    button.link.danger.icon type="button" title={ "Remove field " (f.key) } aria-label={ "Remove field " (f.key) }
+                                                        hx-delete={ (base) "/schema/fields/" (i) } hx-target="#variants" hx-swap="outerMorph"
+                                                        hx-confirm={ "Remove field “" (f.key) "” and its values from every variant?" } { "×" }
+                                                }
                                             }
                                         }
-                                    }
-                                } @else {
-                                    th.col-field title=(f.description) hx-post={ (base) "/schema/fields/" (i) } hx-trigger="change" hx-target="#variants" hx-swap="outerMorph" {
-                                        div.field-head {
-                                            div.field-head-row {
-                                                input.field-key name="key" value=(f.key) aria-label="Field name" required pattern="[A-Za-z_][A-Za-z0-9_]*";
-                                                button.link.danger.remove-col type="button" title={ "Remove field " (f.key) }
-                                                    hx-delete={ (base) "/schema/fields/" (i) } hx-target="#variants" hx-swap="outerMorph"
-                                                    hx-confirm={ "Remove field “" (f.key) "” and its values from every variant?" } { "×" }
-                                            }
-                                            div.field-head-row {
-                                                (types_select("type", f.kind, false))
-                                                label.req-toggle title="Required" { input type="checkbox" name="required" value="true" checked[f.required]; "req." }
-                                            }
-                                            input.field-default name="default" value=(schema::format_input(&f.default)) placeholder="default" aria-label={ "Default for " (f.key) };
+                                        span.field-meta {
+                                            (f.kind.as_str())
+                                            @if f.required { " · required" }
+                                            @if f.has_default() { " · default " (schema::format_input(&f.default)) }
                                         }
                                     }
                                 }
                             }
                             @if !locked {
                                 th.col-add {
-                                    div.field-head {
-                                        div.field-head-row {
-                                            input.field-key name="key" placeholder="new field" aria-label="New field name" pattern="[A-Za-z_][A-Za-z0-9_]*";
-                                            button.primary.add-col type="button" title="Add field" hx-post={ (base) "/schema/fields" } hx-include="closest th" hx-target="#variants" hx-swap="outerMorph" { "+" }
-                                        }
-                                        div.field-head-row {
-                                            (types_select("type", FieldType::String, false))
-                                            label.req-toggle title="Required" { input type="checkbox" name="required" value="true"; "req." }
-                                        }
-                                        input.field-default name="default" placeholder="default" aria-label="Default for the new field";
-                                    }
+                                    button.primary.add-col type="button" title="Add field" aria-label="Add field"
+                                        onclick="document.getElementById('add-field-dialog').showModal()" { "+" }
                                 }
                             }
                             th.col-status title="Payload matches the fields" { "Check" }
@@ -546,7 +523,7 @@ async fn variants_table(
                                     @let bad = cell_errors.iter().any(|e| e.variant_id == x.id && e.field.as_deref() == Some(f.key.as_str()))
                                         || (value.is_none() && f.required && !f.has_default())
                                         || value.is_some_and(|v| !f.kind.accepts(v));
-                                    td.col-field class=[bad.then_some("invalid")] { (cell_input(x.id, f, value, locked)) }
+                                    td.col-field.invalid[bad] { (cell_input(x.id, f, value, locked)) }
                                 }
                                 @if !locked { td.col-add {} }
                                 td.col-status {
@@ -563,24 +540,25 @@ async fn variants_table(
                     }
                     tfoot {
                         tr.add-row {
-                            td.col-variant { input name="key" placeholder="new variant key" pattern="[a-z0-9][a-z0-9_\\-]*" maxlength="64" aria-label="New variant key"; }
-                            td.col-name { input name="name" placeholder="name" maxlength="100" aria-label="New variant name"; }
-                            td.col-weight { input type="number" name="weight" min="0" max="10000" value="1" aria-label="New variant weight"; }
-                            td colspan=(schema.len().max(1) + usize::from(!locked) + 1) {
+                            td colspan=(3 + schema.len().max(1) + usize::from(!locked) + 1) {
                                 div.add-row-actions {
-                                    button.primary type="button" hx-post={ (base) "/variants" } hx-include="closest tr" hx-target="#variants" hx-swap="outerMorph" { "+ Variant" }
-                                    span.muted.small {
-                                        @if schema.is_empty() { "Add the payload after creating the row." } @else { "Starts with a copy of the control's values." }
-                                    }
+                                    button.primary type="button" onclick="document.getElementById('add-variant-dialog').showModal()" { "+ Variant" }
                                 }
                             }
                         }
                     }
                 }
             }
+            (add_variant_dialog(&base, schema.is_empty()))
+            @if !locked {
+                (field_dialog("add-field-dialog", &format!("{base}/schema/fields"), None, schema.is_empty()))
+                @for (i, f) in schema.iter().enumerate() {
+                    (field_dialog(&format!("edit-field-{i}"), &format!("{base}/schema/fields/{i}"), Some(f), false))
+                }
+            }
             @if schema.is_empty() && !locked {
                 p.muted.small.schema-hint {
-                    "No payload fields yet: payloads are free-form JSON and not checked. Add a field in the last column heading"
+                    "No payload fields yet: payloads are free-form JSON and not checked. Add a field with + in the headings"
                     @if has_payloads {
                         ", or "
                         button.link hx-post={ (base) "/schema/infer" } hx-target="#variants" hx-swap="outerMorph" { "turn the current payloads into fields" }
@@ -590,6 +568,62 @@ async fn variants_table(
             }
         }
     })
+}
+
+/// Close the dialog a form sits in once its request is done, and clear the form.
+/// Errors (such as a duplicate key) are shown in the table's error box.
+const CLOSE_DIALOG: &str = "this.closest('dialog').close(); this.reset()";
+
+/// The dialog that adds a field (`field` = None) or edits one, prefilled.
+fn field_dialog(id: &str, action: &str, field: Option<&Field>, first: bool) -> Markup {
+    let title_id = format!("{id}-title");
+    let kind = field.map_or(FieldType::String, |f| f.kind);
+    html! {
+        dialog.modal id=(id) aria-labelledby=(title_id) {
+            form.stack hx-post=(action) hx-target="#variants" hx-swap="outerMorph" "hx-on:htmx:after:request"=(CLOSE_DIALOG) {
+                h3 id=(title_id) {
+                    @if let Some(f) = field { "Edit field " code { (f.key) } } @else { "Add field" }
+                }
+                @if first {
+                    p.muted.small { "Once a variation has fields, every variant's payload is checked against them." }
+                }
+                @if field.is_some() {
+                    p.muted.small { "Renaming moves the values in every variant; changing the type converts the values that can be converted." }
+                }
+                label { "Name" input name="key" value=[field.map(|f| &f.key)] required autofocus maxlength="64" pattern="[A-Za-z_][A-Za-z0-9_]*" placeholder="e.g. headline" title="Letters, digits and _; starts with a letter or _"; }
+                label { "Type"
+                    select name="type" { @for t in FieldType::ALL { option value=(t.as_str()) selected[t == kind] { (t.as_str()) } } }
+                }
+                label.inline { input type="checkbox" name="required" value="true" checked[field.is_some_and(|f| f.required)]; "Required: every variant must set it" }
+                label { "Default" input name="default" value=[field.map(|f| schema::format_input(&f.default))] placeholder="optional, used when a variant leaves it empty"; }
+                label { "Description" input name="description" value=[field.map(|f| &f.description)] maxlength="200" placeholder="optional, shown in generated types"; }
+                div.dialog-actions {
+                    button type="button" onclick="this.closest('dialog').close(); this.closest('form').reset()" { "Cancel" }
+                    button.primary type="submit" { @if field.is_some() { "Save" } @else { "Add field" } }
+                }
+            }
+        }
+    }
+}
+
+fn add_variant_dialog(base: &str, free_form: bool) -> Markup {
+    html! {
+        dialog.modal #add-variant-dialog aria-labelledby="add-variant-title" {
+            form.stack hx-post={ (base) "/variants" } hx-target="#variants" hx-swap="outerMorph" "hx-on:htmx:after:request"=(CLOSE_DIALOG) {
+                h3 #add-variant-title { "Add variant" }
+                p.muted.small {
+                    @if free_form { "Add its payload in the table afterwards." } @else { "It starts with a copy of the control's values." }
+                }
+                label { "Key" input name="key" required autofocus maxlength="64" pattern="[a-z0-9][a-z0-9_\\-]*" placeholder="e.g. urgency" title="Lowercase letters, digits, - and _"; }
+                label { "Name" input name="name" maxlength="100" placeholder="optional, defaults to the key"; }
+                label { "Weight" input type="number" name="weight" min="0" max="10000" value="1" required; }
+                div.dialog-actions {
+                    button type="button" onclick="this.closest('dialog').close()" { "Cancel" }
+                    button.primary type="submit" { "Add variant" }
+                }
+            }
+        }
+    }
 }
 
 /// The input for one payload field of one variant. Named `field.<key>`; empty = unset.
@@ -617,9 +651,36 @@ fn cell_input(variant_id: i64, f: &Field, value: Option<&Value>, locked: bool) -
             FieldType::Number => { input id=(id) type="number" step="any" name=(name) value=(current) placeholder=(placeholder) disabled[locked] aria-label=(label); }
             FieldType::Json => { textarea id=(id) name=(name) rows="1" spellcheck="false" placeholder=(placeholder) disabled[locked] aria-label=(label) { (current) } }
             FieldType::String => { input id=(id) name=(name) value=(current) placeholder=(placeholder) disabled[locked] aria-label=(label); }
+            FieldType::Color => {
+                // A color input always has a value, so the stored value lives in a
+                // hidden input (empty = unset) that the picker writes into.
+                @let shown = [current.as_str(), &schema::format_input(&f.default)]
+                    .into_iter()
+                    .find(|c| schema::is_color(c))
+                    .unwrap_or("#000000")
+                    .to_owned();
+                div.color-cell.unset[current.is_empty()] {
+                    input.swatch type="color" id=(id) value=(shown) disabled[locked] aria-label=(label) oninput=(COLOR_PICKED);
+                    input type="hidden" name=(name) value=(current) disabled[locked];
+                    code.hex { @if current.is_empty() { (placeholder) } @else { (current) } }
+                    @if !current.is_empty() && !locked {
+                        button.link.clear type="button" title="Clear" aria-label={ "Clear " (label) } onclick=(COLOR_CLEARED) { "×" }
+                    }
+                }
+            }
         }
     }
 }
+
+/// Copy the picked color into the cell's hidden input; the picker's `change`
+/// event then bubbles to the row, which saves.
+const COLOR_PICKED: &str = "const c = this.closest('.color-cell'); \
+    c.querySelector('input[type=hidden]').value = this.value; \
+    c.querySelector('.hex').textContent = this.value; c.classList.remove('unset')";
+
+/// Unset the color and save the row.
+const COLOR_CLEARED: &str = "const h = this.closest('.color-cell').querySelector('input[type=hidden]'); \
+    h.value = ''; h.dispatchEvent(new Event('change', { bubbles: true }))";
 
 fn pretty_json(raw: &str) -> String {
     match serde_json::from_str::<Value>(raw) {
@@ -722,7 +783,10 @@ impl FormFields {
             kind,
             required: self.get("required").is_some(),
             default: default.unwrap_or(Value::Null),
-            description: previous.map(|p| p.description.clone()).unwrap_or_default(),
+            description: match self.get("description") {
+                Some(d) => d.trim().to_owned(),
+                None => previous.map(|p| p.description.clone()).unwrap_or_default(),
+            },
         })
     }
 }

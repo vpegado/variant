@@ -28,7 +28,7 @@ export interface Variations {
 
 export const payloadSchemas: PayloadSchemas<Variations> = {
   "cta-color": [
-    { key: "color", type: "string", required: true, default: "#1f2937" },
+    { key: "color", type: "color", required: true, default: "#1f2937" },
     { key: "label", type: "string", default: "Buy" },
   ],
   "hero-headline": [

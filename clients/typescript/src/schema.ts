@@ -1,6 +1,6 @@
 /** Payload schemas, as defined per variation in the Variant dashboard. */
 
-export type FieldType = "string" | "number" | "boolean" | "json";
+export type FieldType = "string" | "number" | "boolean" | "color" | "json";
 
 export interface PayloadField {
   key: string;
@@ -44,6 +44,8 @@ function typeMatches(type: FieldType, value: unknown): boolean {
       return typeof value === "number" && Number.isFinite(value);
     case "boolean":
       return typeof value === "boolean";
+    case "color":
+      return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value);
     case "json":
       return true;
   }

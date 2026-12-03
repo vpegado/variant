@@ -41,6 +41,9 @@ test("validatePayload", () => {
   assert.deepEqual(validatePayload(schemas.hero!, null), ["payload is not an object"]);
   assert.deepEqual(validatePayload([], "anything"), []);
   assert.deepEqual(validatePayload([{ key: "n", type: "number", default: 1 }], {}), ['"n" is missing']);
+  const color = [{ key: "bg", type: "color" }] as const;
+  assert.deepEqual(validatePayload(color, { bg: "#1f2937" }), []);
+  assert.deepEqual(validatePayload(color, { bg: "red" }), ['"bg" should be a color']);
 });
 
 test("matching payloads pass through", async () => {
@@ -73,6 +76,7 @@ test("generateTypes", () => {
           { key: "label", type: "string", default: "Buy" },
           { key: "badge", type: "string" },
           { key: "meta", type: "json" },
+          { key: "accent", type: "color", default: "#ea580c" },
           { key: "max-items", type: "number", required: true },
         ],
         variants: [
@@ -91,6 +95,7 @@ test("generateTypes", () => {
   assert.match(code, /label: string;/, "a field with a default is always present");
   assert.match(code, /badge\?: string;/);
   assert.match(code, /meta\?: unknown;/);
+  assert.match(code, /accent: string;/, "colors are #rrggbb strings");
   assert.match(code, /"max-items": number;/);
   assert.match(code, /"free": \{\n    variant: "a";\n    payload: unknown;/);
   assert.match(code, /\{ key: "label", type: "string", default: "Buy" \},/);

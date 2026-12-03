@@ -539,7 +539,10 @@ async fn payloads_are_locked_while_running_and_validated() {
         .find("v2-f-headline")
         .map(|i| &body[i.saturating_sub(120)..i])
         .unwrap_or("");
-    assert!(cell.contains("invalid"), "cell highlighted: {cell}");
+    assert!(
+        cell.contains("col-field invalid"),
+        "cell highlighted: {cell}"
+    );
     let (_, _, body) = send(
         &h.app,
         htmx_post(
