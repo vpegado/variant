@@ -47,7 +47,7 @@ jobs:
           mkdir -p dist
           cp target/release/variant dist/
           cp ../README.md dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: variant-server-linux-x64
           path: server/dist/
@@ -71,7 +71,7 @@ jobs:
       - run: npm test
       - name: Pack
         run: mkdir -p dist-pack && npm pack --pack-destination dist-pack
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: variant-client-typescript
           path: clients/typescript/dist-pack/*.tgz
@@ -97,7 +97,7 @@ jobs:
       - run: cargo test --locked
       # Builds and verifies the .crate that would be published.
       - run: cargo package --locked
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: variant-client-rust
           path: clients/rust/target/package/*.crate
@@ -124,7 +124,7 @@ jobs:
         run: |
           mkdir -p dist
           cp target/release/variant-landing target/release/setup README.md dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: variant-landing-linux-x64
           path: examples/rust-landing/dist/
