@@ -1,4 +1,5 @@
 /server/target
+/clients/rust/target
 node_modules/
 dist/
 .next/

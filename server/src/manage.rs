@@ -758,21 +758,25 @@ impl Manager<'_> {
         let v = db::get_variation(self.db, id)
             .await?
             .ok_or_else(|| ManageError::NotFound(key.into()))?;
-        if spec.name.is_some() || spec.description.is_some() || spec.primary_goal.is_some() {
-            db::update_variation_details(
-                self.db,
-                id,
-                spec.name.as_deref().map(str::trim).unwrap_or(&v.name),
-                spec.description
-                    .as_deref()
-                    .map(str::trim)
-                    .unwrap_or(&v.description),
-                spec.primary_goal
-                    .as_deref()
-                    .map(str::trim)
-                    .unwrap_or(&v.primary_goal),
+        let details = (
+            spec.name.as_deref().map(str::trim).unwrap_or(&v.name),
+            spec.description
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or(&v.description),
+            spec.primary_goal
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or(&v.primary_goal),
+        );
+        if details
+            != (
+                v.name.as_str(),
+                v.description.as_str(),
+                v.primary_goal.as_str(),
             )
-            .await?;
+        {
+            db::update_variation_details(self.db, id, details.0, details.1, details.2).await?;
             changed.push("details");
         }
         if let Some(fields) = &fields {
@@ -840,16 +844,15 @@ impl Manager<'_> {
             if let Some(x) = after.iter().find(|x| x.key == control_key) {
                 db::set_control_variant(self.db, id, x.id).await?;
             }
-            changed.push("variants");
+            let after = db::list_variants(self.db, id).await?;
+            if created || variant_state(&current) != variant_state(&after) {
+                changed.push("variants");
+            }
         }
-        if spec.traffic_percent.is_some() || spec.targeting.is_some() {
-            db::set_targeting(
-                self.db,
-                id,
-                spec.traffic_percent.unwrap_or(v.traffic_percent),
-                spec.targeting.as_deref().unwrap_or(&v.conditions()),
-            )
-            .await?;
+        let traffic = spec.traffic_percent.unwrap_or(v.traffic_percent);
+        let conditions = spec.targeting.clone().unwrap_or_else(|| v.conditions());
+        if traffic != v.traffic_percent || conditions != v.conditions() {
+            db::set_targeting(self.db, id, traffic, &conditions).await?;
             changed.push("targeting");
         }
 
@@ -1072,6 +1075,22 @@ impl Manager<'_> {
         let v = self.find_variation(&s, key).await?;
         self.variation_view(&s, &v).await
     }
+}
+
+/// What a variant looks like to apps, for telling whether an update changed anything.
+fn variant_state(variants: &[Variant]) -> Vec<(String, String, i64, bool, Value)> {
+    variants
+        .iter()
+        .map(|x| {
+            (
+                x.key.clone(),
+                x.name.clone(),
+                x.weight,
+                x.is_control,
+                serde_json::from_str(&x.payload).unwrap_or(Value::Null),
+            )
+        })
+        .collect()
 }
 
 struct PlannedVariant {

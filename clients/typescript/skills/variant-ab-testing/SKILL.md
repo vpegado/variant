@@ -147,7 +147,14 @@ users.
 
 ## Other languages (HTTP API)
 
-Authenticate with `Authorization: Bearer $VARIANT_API_KEY`.
+**Rust:** use the `variant-client` crate (`clients/rust` in the Variant
+repository). Its rules match the TypeScript ones:
+
+- `get_variant` takes a `Fallback` and decodes the payload into your serde type.
+- Use `get_variant_deferred` with `track_impression` when a variant may not be shown.
+- `track` queues events; call `flush().await` before a short-lived process ends.
+
+For any other language, authenticate with `Authorization: Bearer $VARIANT_API_KEY`.
 
 - `POST /api/v1/resolve` with
   `{"unitId":"u1","attributes":{"country":"SE"},"variations":["hero-headline"],"trackImpressions":true}`

@@ -1,0 +1,57 @@
+# Variant landing page (Rust example)
+
+A marketing page for Variant that **A/B tests itself**. It is built with axum,
+maud, [htmx 4.0.2](../../server/assets/htmx-4.0.2.min.js) (the same build the
+dashboard uses) and the [Rust client](../../clients/rust).
+
+- **Hero:** the headline, subline, button label and accent color come from the
+  `landing-hero` variation. It has two variants: a feature-led `control` and an
+  outcome-led `outcome`.
+- **Experiment card:** tells each visitor which variant they got and why
+  (bucketed, sticky, not running…). "Be someone else" gives them a new visitor
+  id, so they can see bucketing at work.
+- **Signup form:** submitting it over htmx records a `signup` conversion, which
+  is the experiment's primary goal. The email itself is not stored.
+- **Fallback:** if Variant is unreachable, visitors get the control payload
+  compiled into the page.
+
+## Run it
+
+```sh
+# 1. A Variant server with the demo data (repository root)
+cd server && cargo run -- seed-demo && cargo run
+
+# 2. A personal access token: dashboard → Access tokens (scope: write; add launch to use --start)
+export VARIANT_ACCESS_TOKEN=vpat_…
+
+# 3. Create the service and the experiment, and write .env
+cd examples/rust-landing
+cargo run --bin setup              # acme/web/landing with landing-hero as a draft
+cargo run --bin setup -- --start   # …and start it
+
+# 4. The page
+cargo run                          # http://localhost:3001
+```
+
+`setup` uses the [management API](../../README.md#rest-management-api), the
+same operations an agent gets over MCP. It does these things:
+
+- creates the `acme/web/landing` service (`VARIANT_TEAM` picks another team)
+  and an API key for the page;
+- declares the `device` context parameter;
+- brings `landing-hero` to the definition in `src/bin/setup.rs`;
+- writes `VARIANT_URL` and `VARIANT_API_KEY` to `.env`.
+
+It is safe to run again: an unchanged definition is reported as unchanged, and
+the key in `.env` is kept.
+
+Until the experiment is started, every visitor sees the control and the card
+says so. Start it with `--start` or the dashboard's Start button. Then press
+"Be someone else" a few times to land in both variants, sign up, and watch the
+result move in the dashboard.
+
+| Variable | Default | |
+|---|---|---|
+| `VARIANT_URL` | `http://localhost:8080` | Variant server (from `.env`) |
+| `VARIANT_API_KEY` | – | Service API key (from `.env`) |
+| `LANDING_BIND` | `0.0.0.0:3001` | Where the page listens |

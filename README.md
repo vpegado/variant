@@ -18,7 +18,9 @@ Organization ─┬─ Team ─┬─ Service ─┬─ API keys
 |--------------------------|--------------------------------------------------------------|
 | `server/`                | Rust service: HTTP API and dashboard (axum, SQLite, htmx 4.0.2) |
 | `clients/typescript/`    | `@variant/client`, the TypeScript client (no runtime dependencies) |
+| `clients/rust/`          | `variant-client`, the Rust client (async, Tokio + reqwest)     |
 | `examples/nextjs-shop/`  | Next.js 16 reference shop that uses the client and service      |
+| `examples/rust-landing/` | Variant's marketing page in Rust and htmx, A/B testing itself with the Rust client |
 
 ## Quick start
 
@@ -249,6 +251,34 @@ mkdir -p .claude/skills
 cp -r node_modules/@variant/client/skills/* .claude/skills/
 ```
 
+## Rust client
+
+`clients/rust` is the `variant-client` crate. Payloads decode into your own
+serde types, and anything that fails falls back to your control:
+
+```rust
+#[derive(serde::Deserialize)]
+struct Hero { headline: String, sub: Option<String> }
+
+let variant = VariantClient::new(std::env::var("VARIANT_URL")?, std::env::var("VARIANT_API_KEY")?)?;
+let ctx = Context::new(&user.id).attr("country", "SE");
+let hero = variant
+    .get_variant("hero-headline", &ctx, Fallback::new("control", Hero { headline: "Handmade ceramic mugs".into(), sub: None }))
+    .await;
+variant.track(Conversion::new(&user.id, "purchase").value(49.0));
+variant.flush().await; // before a short-lived process exits
+```
+
+It behaves like the TypeScript client:
+
+- it never fails on the render path;
+- it uses deferred impressions when a variant may not be shown;
+- it sends events in batches from a background task, retrying once on network errors.
+
+See [`clients/rust/README.md`](clients/rust/README.md). For a full app, see
+[`examples/rust-landing`](examples/rust-landing): Variant's own marketing page
+in axum and htmx, which A/B tests its hero and records signups as conversions.
+
 ## Agents, MCP and the management API
 
 Agents and scripts can create organizations, teams, services and variations,
@@ -356,6 +386,8 @@ refreshes every 10 seconds.
 ```sh
 cd server && cargo test && cargo clippy --all-targets
 cd clients/typescript && npm install && npm test
+cd clients/rust && cargo test && cargo clippy --all-targets
+cd examples/rust-landing && cargo clippy --all-targets
 cd examples/nextjs-shop && npm run build
 ```
 

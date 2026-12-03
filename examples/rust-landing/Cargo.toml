@@ -1,0 +1,17 @@
+[package]
+name = "variant-landing"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Marketing page for Variant that A/B tests itself with the Rust client and htmx"
+publish = false
+default-run = "variant-landing"
+
+[dependencies]
+axum = "0.8"
+maud = { version = "0.27", features = ["axum"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+variant-client = { path = "../../clients/rust" }
