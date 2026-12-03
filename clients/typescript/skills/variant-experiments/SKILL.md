@@ -19,7 +19,7 @@ rendering variants and tracking conversions with `@variant/client`.
 
 ## Connect
 
-The tools come from Variant's MCP server at `<VARIANT_URL>/mcp`, which
+The tools come from Variant's MCP server at `$VARIANT_URL/mcp`, which
 authenticates with a personal access token (`vpat_…`). The user creates the
 token under **Access tokens** in the dashboard, where it gets these scopes:
 
@@ -30,9 +30,12 @@ token under **Access tokens** in the dashboard, where it gets these scopes:
 If no `variant` tools are available, ask the user to connect, for example:
 
 ```sh
-claude mcp add --transport http variant http://localhost:8080/mcp \
+claude mcp add --transport http variant "$VARIANT_URL/mcp" \
   --header "Authorization: Bearer $VARIANT_ACCESS_TOKEN"
 ```
+
+`VARIANT_URL` is the server's base URL, the same one the app uses. If it isn't
+set, ask the user for it; don't guess.
 
 Without MCP, the same operations are in the REST API under `/api/v1/manage`
 (OpenAPI spec at `/api/v1/manage/openapi.json`), with the same token as
