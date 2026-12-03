@@ -23,10 +23,16 @@ async fn main() -> Result<(), variant_client::Error> {
     )?;
 
     let unit_id = random_unit_id();
-    let ctx = Context::new(&unit_id).attr("device", "desktop").attr("country", "SE");
+    let ctx = Context::new(&unit_id)
+        .attr("device", "desktop")
+        .attr("country", "SE");
     let fallback = Fallback::new(
         "control",
-        Hero { headline: "Handmade ceramic mugs".into(), sub: "Thrown, glazed and fired in our studio.".into(), badge: None },
+        Hero {
+            headline: "Handmade ceramic mugs".into(),
+            sub: "Thrown, glazed and fired in our studio.".into(),
+            badge: None,
+        },
     );
     let hero = variant.get_variant("hero-headline", &ctx, fallback).await;
     println!("unit {unit_id} got {:?} ({:?})", hero.variant, hero.reason);

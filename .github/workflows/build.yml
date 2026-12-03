@@ -1,0 +1,131 @@
+# Test and build each deliverable in its own job, and upload each as its own artifact:
+#
+#   variant-server-linux-x64        the service (API + dashboard), one binary
+#   variant-client-typescript       @variant/client, an npm package tarball
+#   variant-client-rust             variant-client, a .crate package
+#   variant-landing-linux-x64       the marketing page and its setup tool
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  server:
+    name: Service
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp target/release/variant dist/
+          cp ../README.md dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: variant-server-linux-x64
+          path: server/dist/
+          if-no-files-found: error
+
+  client-typescript:
+    name: TypeScript client
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/typescript
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: clients/typescript/package-lock.json
+      # `prepare` builds dist/ as part of the install.
+      - run: npm ci
+      - run: npm test
+      - name: Pack
+        run: mkdir -p dist-pack && npm pack --pack-destination dist-pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: variant-client-typescript
+          path: clients/typescript/dist-pack/*.tgz
+          if-no-files-found: error
+
+  client-rust:
+    name: Rust client
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/rust
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: clients/rust
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked
+      # Integration tests start a real Variant server from ../../server.
+      - run: cargo test --locked
+      # Builds and verifies the .crate that would be published.
+      - run: cargo package --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: variant-client-rust
+          path: clients/rust/target/package/*.crate
+          if-no-files-found: error
+
+  landing:
+    name: Marketing page
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/rust-landing
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: examples/rust-landing
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked
+      - run: cargo build --release --locked
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp target/release/variant-landing target/release/setup README.md dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: variant-landing-linux-x64
+          path: examples/rust-landing/dist/
+          if-no-files-found: error

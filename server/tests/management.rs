@@ -277,7 +277,10 @@ async fn agent_builds_a_service_and_an_experiment() {
     )
     .await;
     assert_eq!(again["variants"], v["variants"]);
-    assert!(again["summary"].as_str().unwrap().contains("unchanged"), "{again}");
+    assert!(
+        again["summary"].as_str().unwrap().contains("unchanged"),
+        "{again}"
+    );
 
     // Targeting an undeclared attribute is allowed, with a warning.
     let (_, v) = call(
