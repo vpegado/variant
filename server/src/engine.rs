@@ -631,6 +631,108 @@ mod tests {
         assert!(matches(&c(Op::NotExists, Value::Null), None));
     }
 
+    /// The edge (edge/) has a TypeScript port of this engine. This fixture
+    /// keeps the two identical: its inputs are hand-written, and every
+    /// `expected` must be what this engine computes. Rewrite the expected
+    /// values after a deliberate change with
+    /// `UPDATE_EDGE_FIXTURE=1 cargo test engine`.
+    #[test]
+    fn matches_the_edge_fixture() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../edge/test/fixtures/engine.json"
+        );
+        let stored: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut computed = stored.clone();
+
+        for case in computed["buckets"].as_array_mut().unwrap() {
+            let b = bucket(
+                case["salt"].as_str().unwrap(),
+                case["purpose"].as_str().unwrap(),
+                case["unitId"].as_str().unwrap(),
+            );
+            case["expected"] = json!(b);
+        }
+        for case in computed["strings"].as_array_mut().unwrap() {
+            case["expected"] = json!(value_to_string(&case["value"]));
+        }
+        for case in computed["conditions"].as_array_mut().unwrap() {
+            let condition: Condition = serde_json::from_value(case["condition"].clone()).unwrap();
+            let actual = case.get("actual").cloned();
+            case["expected"] = json!(matches(&condition, actual.as_ref()));
+        }
+        for group in computed["decisions"].as_array_mut().unwrap() {
+            let config = config_from_edge_json(&group["variation"]);
+            for case in group["cases"].as_array_mut().unwrap() {
+                let attributes = case
+                    .get("attributes")
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                let d = decide(
+                    &config,
+                    case["unitId"].as_str().unwrap(),
+                    &attributes,
+                    case.get("sticky").and_then(Value::as_i64),
+                );
+                case["expected"] = json!({
+                    "variant": d.variant.map(|v| v.key.clone()),
+                    "inExperiment": d.in_experiment,
+                    "reason": d.reason,
+                });
+            }
+        }
+
+        if std::env::var_os("UPDATE_EDGE_FIXTURE").is_some() {
+            std::fs::write(
+                path,
+                serde_json::to_string_pretty(&computed).unwrap() + "\n",
+            )
+            .unwrap();
+        } else {
+            assert!(
+                stored == computed,
+                "edge/test/fixtures/engine.json is out of date: run UPDATE_EDGE_FIXTURE=1 cargo test engine"
+            );
+        }
+    }
+
+    /// A variation in the shape the edge's configuration endpoint serves.
+    fn config_from_edge_json(v: &Value) -> VariationConfig {
+        VariationConfig {
+            id: v["id"].as_i64().unwrap(),
+            key: v["key"].as_str().unwrap().into(),
+            status: Status::parse(v["status"].as_str().unwrap()).unwrap(),
+            traffic_percent: v["trafficPercent"].as_u64().unwrap() as u8,
+            targeting: serde_json::from_value(v["targeting"].clone()).unwrap(),
+            salt: v["salt"].as_str().unwrap().into(),
+            winner_variant_id: v["winnerVariantId"].as_i64(),
+            variants: v["variants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| VariantConfig {
+                    id: x["id"].as_i64().unwrap(),
+                    key: x["key"].as_str().unwrap().into(),
+                    weight: x["weight"].as_u64().unwrap() as u32,
+                    is_control: x["isControl"].as_bool().unwrap(),
+                    payload: x["payload"].clone(),
+                })
+                .collect(),
+            overrides: v["overrides"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|o| OverrideConfig {
+                    attribute: o["attribute"].as_str().unwrap().into(),
+                    value: o["value"].as_str().unwrap().into(),
+                    variant_id: o["variantId"].as_i64().unwrap(),
+                })
+                .collect(),
+            payload_schema: vec![],
+        }
+    }
+
     #[test]
     fn parses_dashboard_values() {
         assert_eq!(parse_condition_value(Op::Eq, "42"), json!(42));

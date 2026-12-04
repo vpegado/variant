@@ -4,6 +4,7 @@
 #   variant-client-typescript       @variant/client, an npm package tarball
 #   variant-client-rust             variant-client, a .crate package
 #   variant-landing-linux-x64       the marketing page and its setup tool
+#   variant-edge-worker             the Cloudflare Worker bundle and its wrangler config
 name: Build
 
 on:
@@ -128,4 +129,33 @@ jobs:
         with:
           name: variant-landing-linux-x64
           path: examples/rust-landing/dist/
+          if-no-files-found: error
+
+  edge:
+    name: Cloudflare edge
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: edge
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: edge/package-lock.json
+      - run: npm ci
+      # Type-checks, then checks the engine against the fixture the server's
+      # Rust engine computes (the Service job checks the Rust side).
+      - run: npm test
+      - run: npm run build
+        env:
+          WRANGLER_SEND_METRICS: "false"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: variant-edge-worker
+          path: |
+            edge/dist/
+            edge/wrangler.jsonc
+            edge/README.md
           if-no-files-found: error

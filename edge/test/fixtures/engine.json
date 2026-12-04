@@ -1,0 +1,3150 @@
+{
+  "_comment": "Shared by server/src/engine.rs and edge/test/engine.test.ts. Inputs are hand-written; every \"expected\" is filled in by the Rust engine: UPDATE_EDGE_FIXTURE=1 cargo test -p variant-server engine. The edge's TypeScript engine must produce the same.",
+  "buckets": [
+    {
+      "salt": "salt",
+      "purpose": "traffic",
+      "unitId": "user-1",
+      "expected": 0.12302379979416489
+    },
+    {
+      "salt": "salt",
+      "purpose": "traffic",
+      "unitId": "user-2",
+      "expected": 0.6719588455518027
+    },
+    {
+      "salt": "salt",
+      "purpose": "traffic",
+      "unitId": "u0",
+      "expected": 0.8155116777432683
+    },
+    {
+      "salt": "salt",
+      "purpose": "traffic",
+      "unitId": "",
+      "expected": 0.15199758010165298
+    },
+    {
+      "salt": "salt",
+      "purpose": "traffic",
+      "unitId": "ünïcödé",
+      "expected": 0.9690081547077023
+    },
+    {
+      "salt": "salt",
+      "purpose": "traffic",
+      "unitId": "😀 emoji",
+      "expected": 0.13560859775734124
+    },
+    {
+      "salt": "salt",
+      "purpose": "traffic",
+      "unitId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": 0.9360292867170775
+    },
+    {
+      "salt": "salt",
+      "purpose": "traffic",
+      "unitId": "00000000-0000-4000-8000-000000000000",
+      "expected": 0.6842486964178084
+    },
+    {
+      "salt": "salt",
+      "purpose": "variant",
+      "unitId": "user-1",
+      "expected": 0.2221977694493943
+    },
+    {
+      "salt": "salt",
+      "purpose": "variant",
+      "unitId": "user-2",
+      "expected": 0.18427178800050859
+    },
+    {
+      "salt": "salt",
+      "purpose": "variant",
+      "unitId": "u0",
+      "expected": 0.09004666801095496
+    },
+    {
+      "salt": "salt",
+      "purpose": "variant",
+      "unitId": "",
+      "expected": 0.9920923574785598
+    },
+    {
+      "salt": "salt",
+      "purpose": "variant",
+      "unitId": "ünïcödé",
+      "expected": 0.691394490546701
+    },
+    {
+      "salt": "salt",
+      "purpose": "variant",
+      "unitId": "😀 emoji",
+      "expected": 0.691821045773525
+    },
+    {
+      "salt": "salt",
+      "purpose": "variant",
+      "unitId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": 0.32719590028297785
+    },
+    {
+      "salt": "salt",
+      "purpose": "variant",
+      "unitId": "00000000-0000-4000-8000-000000000000",
+      "expected": 0.9171890063771752
+    },
+    {
+      "salt": "s1",
+      "purpose": "traffic",
+      "unitId": "user-1",
+      "expected": 0.9367923414208246
+    },
+    {
+      "salt": "s1",
+      "purpose": "traffic",
+      "unitId": "user-2",
+      "expected": 0.9787984437946599
+    },
+    {
+      "salt": "s1",
+      "purpose": "traffic",
+      "unitId": "u0",
+      "expected": 0.7024691991389327
+    },
+    {
+      "salt": "s1",
+      "purpose": "traffic",
+      "unitId": "",
+      "expected": 0.09896648066323743
+    },
+    {
+      "salt": "s1",
+      "purpose": "traffic",
+      "unitId": "ünïcödé",
+      "expected": 0.846606987803537
+    },
+    {
+      "salt": "s1",
+      "purpose": "traffic",
+      "unitId": "😀 emoji",
+      "expected": 0.13395364154582956
+    },
+    {
+      "salt": "s1",
+      "purpose": "traffic",
+      "unitId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": 0.5435194031125847
+    },
+    {
+      "salt": "s1",
+      "purpose": "traffic",
+      "unitId": "00000000-0000-4000-8000-000000000000",
+      "expected": 0.9759839592713834
+    },
+    {
+      "salt": "s1",
+      "purpose": "variant",
+      "unitId": "user-1",
+      "expected": 0.23657406278027593
+    },
+    {
+      "salt": "s1",
+      "purpose": "variant",
+      "unitId": "user-2",
+      "expected": 0.8951050576538524
+    },
+    {
+      "salt": "s1",
+      "purpose": "variant",
+      "unitId": "u0",
+      "expected": 0.3373390244337765
+    },
+    {
+      "salt": "s1",
+      "purpose": "variant",
+      "unitId": "",
+      "expected": 0.5526845236345667
+    },
+    {
+      "salt": "s1",
+      "purpose": "variant",
+      "unitId": "ünïcödé",
+      "expected": 0.7713000427979644
+    },
+    {
+      "salt": "s1",
+      "purpose": "variant",
+      "unitId": "😀 emoji",
+      "expected": 0.2742489609641261
+    },
+    {
+      "salt": "s1",
+      "purpose": "variant",
+      "unitId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": 0.8382355483892686
+    },
+    {
+      "salt": "s1",
+      "purpose": "variant",
+      "unitId": "00000000-0000-4000-8000-000000000000",
+      "expected": 0.08249826690955486
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "traffic",
+      "unitId": "user-1",
+      "expected": 0.7055468799832039
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "traffic",
+      "unitId": "user-2",
+      "expected": 0.49798790427950657
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "traffic",
+      "unitId": "u0",
+      "expected": 0.9100513482196948
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "traffic",
+      "unitId": "",
+      "expected": 0.30429003297947155
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "traffic",
+      "unitId": "ünïcödé",
+      "expected": 0.9919290135259182
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "traffic",
+      "unitId": "😀 emoji",
+      "expected": 0.3504163968501013
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "traffic",
+      "unitId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": 0.7464181990794083
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "traffic",
+      "unitId": "00000000-0000-4000-8000-000000000000",
+      "expected": 0.3271752704784535
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "variant",
+      "unitId": "user-1",
+      "expected": 0.09443443738856416
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "variant",
+      "unitId": "user-2",
+      "expected": 0.46519906236229946
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "variant",
+      "unitId": "u0",
+      "expected": 0.582389318137443
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "variant",
+      "unitId": "",
+      "expected": 0.6473930293276906
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "variant",
+      "unitId": "ünïcödé",
+      "expected": 0.1895426942038727
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "variant",
+      "unitId": "😀 emoji",
+      "expected": 0.5468728142115216
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "variant",
+      "unitId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": 0.19981520039542944
+    },
+    {
+      "salt": "a8f3c2",
+      "purpose": "variant",
+      "unitId": "00000000-0000-4000-8000-000000000000",
+      "expected": 0.08778150953095265
+    }
+  ],
+  "strings": [
+    {
+      "value": "plain",
+      "expected": "plain"
+    },
+    {
+      "value": "",
+      "expected": ""
+    },
+    {
+      "value": true,
+      "expected": "true"
+    },
+    {
+      "value": false,
+      "expected": "false"
+    },
+    {
+      "value": null,
+      "expected": ""
+    },
+    {
+      "value": 0,
+      "expected": "0"
+    },
+    {
+      "value": 42,
+      "expected": "42"
+    },
+    {
+      "value": -7,
+      "expected": "-7"
+    },
+    {
+      "value": 1.5,
+      "expected": "1.5"
+    },
+    {
+      "value": -2.25,
+      "expected": "-2.25"
+    },
+    {
+      "value": 0.1,
+      "expected": "0.1"
+    },
+    {
+      "value": 0.3333333333333333,
+      "expected": "0.3333333333333333"
+    },
+    {
+      "value": 0.00001,
+      "expected": "0.00001"
+    },
+    {
+      "value": 1e-6,
+      "expected": "1e-6"
+    },
+    {
+      "value": 1e-7,
+      "expected": "1e-7"
+    },
+    {
+      "value": 123456.789,
+      "expected": "123456.789"
+    },
+    {
+      "value": 9007199254740994.0,
+      "expected": "9007199254740994.0"
+    },
+    {
+      "value": 1e+16,
+      "expected": "1e+16"
+    },
+    {
+      "value": 1.2345e+20,
+      "expected": "1.2345e+20"
+    },
+    {
+      "value": 1e+21,
+      "expected": "1e+21"
+    },
+    {
+      "value": 1.7976931348623157e+308,
+      "expected": "1.7976931348623157e+308"
+    },
+    {
+      "value": 5e-324,
+      "expected": "5e-324"
+    },
+    {
+      "value": [
+        1,
+        "a",
+        null
+      ],
+      "expected": "[1,\"a\",null]"
+    },
+    {
+      "value": {
+        "a": 1,
+        "b": [
+          true,
+          {
+            "c": "d"
+          }
+        ]
+      },
+      "expected": "{\"a\":1,\"b\":[true,{\"c\":\"d\"}]}"
+    },
+    {
+      "value": "😀",
+      "expected": "😀"
+    }
+  ],
+  "conditions": [
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": 5
+      },
+      "expected": true,
+      "actual": 5
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": 5
+      },
+      "expected": true,
+      "actual": "5"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": 5
+      },
+      "expected": true,
+      "actual": " 5 "
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": 5
+      },
+      "expected": true,
+      "actual": "5.0"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": 5
+      },
+      "expected": false,
+      "actual": 5.0001
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": 5
+      },
+      "expected": false,
+      "actual": "five"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": 5
+      },
+      "expected": false,
+      "actual": null
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": 5
+      },
+      "expected": false
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": 5
+      },
+      "expected": false,
+      "actual": true
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": "SE"
+      },
+      "expected": true,
+      "actual": "SE"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": "SE"
+      },
+      "expected": false,
+      "actual": "se"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": "SE"
+      },
+      "expected": false,
+      "actual": "SE "
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": "SE"
+      },
+      "expected": false
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": true
+      },
+      "expected": true,
+      "actual": true
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": true
+      },
+      "expected": true,
+      "actual": "true"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": true
+      },
+      "expected": false,
+      "actual": 1
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": true
+      },
+      "expected": false,
+      "actual": false
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": "1e3"
+      },
+      "expected": true,
+      "actual": 1000
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": "1e3"
+      },
+      "expected": true,
+      "actual": "1000"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": "1e3"
+      },
+      "expected": true,
+      "actual": "1E3"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": ".5"
+      },
+      "expected": true,
+      "actual": 0.5
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": ".5"
+      },
+      "expected": true,
+      "actual": "0.5"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": ".5"
+      },
+      "expected": false,
+      "actual": "5."
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": "0x10"
+      },
+      "expected": false,
+      "actual": 16
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": "0x10"
+      },
+      "expected": true,
+      "actual": "0x10"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": ""
+      },
+      "expected": true,
+      "actual": ""
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": ""
+      },
+      "expected": false,
+      "actual": 0
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": ""
+      },
+      "expected": false,
+      "actual": null
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": "inf"
+      },
+      "expected": true,
+      "actual": "Infinity"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": "inf"
+      },
+      "expected": true,
+      "actual": "INF"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": "inf"
+      },
+      "expected": true,
+      "actual": "infinity"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": "inf"
+      },
+      "expected": false,
+      "actual": 1e+308
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": "nan"
+      },
+      "expected": false,
+      "actual": "nan"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": "nan"
+      },
+      "expected": false,
+      "actual": "NaN"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "neq",
+        "value": "a"
+      },
+      "expected": false,
+      "actual": "a"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "neq",
+        "value": "a"
+      },
+      "expected": true,
+      "actual": "b"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "neq",
+        "value": "a"
+      },
+      "expected": true,
+      "actual": null
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "neq",
+        "value": "a"
+      },
+      "expected": true
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "neq",
+        "value": "a"
+      },
+      "expected": true,
+      "actual": ""
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "in",
+        "value": [
+          "SE",
+          "NO"
+        ]
+      },
+      "expected": true,
+      "actual": "SE"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "in",
+        "value": [
+          "SE",
+          "NO"
+        ]
+      },
+      "expected": false,
+      "actual": "DK"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "in",
+        "value": [
+          "SE",
+          "NO"
+        ]
+      },
+      "expected": false
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "in",
+        "value": [
+          "SE",
+          "NO"
+        ]
+      },
+      "expected": false,
+      "actual": null
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "in",
+        "value": "SE, NO,DK"
+      },
+      "expected": true,
+      "actual": "NO"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "in",
+        "value": "SE, NO,DK"
+      },
+      "expected": true,
+      "actual": "DK"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "in",
+        "value": "SE, NO,DK"
+      },
+      "expected": false,
+      "actual": " NO"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "in",
+        "value": "SE, NO,DK"
+      },
+      "expected": false,
+      "actual": ""
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "in",
+        "value": [
+          1,
+          2,
+          "3"
+        ]
+      },
+      "expected": true,
+      "actual": "1"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "in",
+        "value": [
+          1,
+          2,
+          "3"
+        ]
+      },
+      "expected": true,
+      "actual": 3
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "in",
+        "value": [
+          1,
+          2,
+          "3"
+        ]
+      },
+      "expected": false,
+      "actual": 4.0
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "in",
+        "value": [
+          1,
+          2,
+          "3"
+        ]
+      },
+      "expected": false,
+      "actual": 2.5
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "in",
+        "value": 7
+      },
+      "expected": true,
+      "actual": 7
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "in",
+        "value": 7
+      },
+      "expected": true,
+      "actual": "7"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "in",
+        "value": 7
+      },
+      "expected": false,
+      "actual": 8
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "not_in",
+        "value": [
+          "a",
+          "b"
+        ]
+      },
+      "expected": false,
+      "actual": "a"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "not_in",
+        "value": [
+          "a",
+          "b"
+        ]
+      },
+      "expected": true,
+      "actual": "c"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "not_in",
+        "value": [
+          "a",
+          "b"
+        ]
+      },
+      "expected": true
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "not_in",
+        "value": [
+          "a",
+          "b"
+        ]
+      },
+      "expected": true,
+      "actual": null
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "not_in",
+        "value": "a,b"
+      },
+      "expected": false,
+      "actual": "b"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "not_in",
+        "value": "a,b"
+      },
+      "expected": true,
+      "actual": "ab"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "contains",
+        "value": "pro"
+      },
+      "expected": true,
+      "actual": "pro-annual"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "contains",
+        "value": "pro"
+      },
+      "expected": false,
+      "actual": "PRO"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "contains",
+        "value": "pro"
+      },
+      "expected": true,
+      "actual": [
+        "pro"
+      ]
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "contains",
+        "value": "pro"
+      },
+      "expected": true,
+      "actual": [
+        "x",
+        "pro"
+      ]
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "contains",
+        "value": "pro"
+      },
+      "expected": false,
+      "actual": [
+        "prof"
+      ]
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "contains",
+        "value": "pro"
+      },
+      "expected": false,
+      "actual": 12
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "contains",
+        "value": "pro"
+      },
+      "expected": false
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "contains",
+        "value": 1
+      },
+      "expected": true,
+      "actual": [
+        1,
+        2
+      ]
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "contains",
+        "value": 1
+      },
+      "expected": true,
+      "actual": [
+        "1"
+      ]
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "contains",
+        "value": 1
+      },
+      "expected": true,
+      "actual": [
+        1.0
+      ]
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "contains",
+        "value": 1
+      },
+      "expected": true,
+      "actual": "x1y"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "contains",
+        "value": 1
+      },
+      "expected": true,
+      "actual": 10
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "contains",
+        "value": ""
+      },
+      "expected": true,
+      "actual": "anything"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "contains",
+        "value": ""
+      },
+      "expected": false,
+      "actual": []
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "contains",
+        "value": ""
+      },
+      "expected": true,
+      "actual": [
+        ""
+      ]
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "starts_with",
+        "value": "/shop"
+      },
+      "expected": true,
+      "actual": "/shop/1"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "starts_with",
+        "value": "/shop"
+      },
+      "expected": false,
+      "actual": "/Shop"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "starts_with",
+        "value": "/shop"
+      },
+      "expected": false,
+      "actual": "/sho"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "starts_with",
+        "value": "/shop"
+      },
+      "expected": false
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "starts_with",
+        "value": "/shop"
+      },
+      "expected": false,
+      "actual": [
+        "/shop"
+      ]
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "starts_with",
+        "value": 4
+      },
+      "expected": true,
+      "actual": 42
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "starts_with",
+        "value": 4
+      },
+      "expected": true,
+      "actual": "4x"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "starts_with",
+        "value": 4
+      },
+      "expected": false,
+      "actual": 34
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 10
+      },
+      "expected": true,
+      "actual": 11
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 10
+      },
+      "expected": true,
+      "actual": "11"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 10
+      },
+      "expected": false,
+      "actual": 10
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 10
+      },
+      "expected": false,
+      "actual": "9.99"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 10
+      },
+      "expected": true,
+      "actual": "abc"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 10
+      },
+      "expected": false
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 10
+      },
+      "expected": false,
+      "actual": null
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 10
+      },
+      "expected": true,
+      "actual": true
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gte",
+        "value": 18
+      },
+      "expected": true,
+      "actual": 18
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gte",
+        "value": 18
+      },
+      "expected": true,
+      "actual": "18.0"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gte",
+        "value": 18
+      },
+      "expected": false,
+      "actual": 17.999
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gte",
+        "value": 18
+      },
+      "expected": false,
+      "actual": ""
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gte",
+        "value": 18
+      },
+      "expected": true,
+      "actual": [
+        19
+      ]
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lt",
+        "value": 10
+      },
+      "expected": true,
+      "actual": 9.5
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lt",
+        "value": 10
+      },
+      "expected": true,
+      "actual": "-1e2"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lt",
+        "value": 10
+      },
+      "expected": false,
+      "actual": "10"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lt",
+        "value": 10
+      },
+      "expected": false,
+      "actual": "b"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lt",
+        "value": 10
+      },
+      "expected": false,
+      "actual": "nan"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lt",
+        "value": 10
+      },
+      "expected": true,
+      "actual": -1e+308
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lte",
+        "value": "2026-06-01"
+      },
+      "expected": true,
+      "actual": "2026-05-31"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lte",
+        "value": "2026-06-01"
+      },
+      "expected": true,
+      "actual": "2026-06-01"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lte",
+        "value": "2026-06-01"
+      },
+      "expected": false,
+      "actual": "2026-06-02"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lte",
+        "value": "2026-06-01"
+      },
+      "expected": false,
+      "actual": "2026-6-1"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lte",
+        "value": "2026-06-01"
+      },
+      "expected": false,
+      "actual": 20260601
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": "2026-01-01"
+      },
+      "expected": true,
+      "actual": "2026-06-01"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": "2026-01-01"
+      },
+      "expected": false,
+      "actual": "2025-12-31"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": "z"
+      },
+      "expected": true,
+      "actual": "é"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": "z"
+      },
+      "expected": true,
+      "actual": "za"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": "z"
+      },
+      "expected": false,
+      "actual": "Z"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": "z"
+      },
+      "expected": true,
+      "actual": "😀"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": "z"
+      },
+      "expected": true,
+      "actual": "￿"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lt",
+        "value": "￿"
+      },
+      "expected": false,
+      "actual": "😀"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lt",
+        "value": "￿"
+      },
+      "expected": true,
+      "actual": "￾"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lt",
+        "value": "￿"
+      },
+      "expected": true,
+      "actual": "a"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lt",
+        "value": "nan"
+      },
+      "expected": false,
+      "actual": 1
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lt",
+        "value": "nan"
+      },
+      "expected": false,
+      "actual": "nan"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "lt",
+        "value": "nan"
+      },
+      "expected": false,
+      "actual": "x"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 5
+      },
+      "expected": true,
+      "actual": "inf"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 5
+      },
+      "expected": false,
+      "actual": "-inf"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 5
+      },
+      "expected": true,
+      "actual": "+6"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 5
+      },
+      "expected": true,
+      "actual": "6e0"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 5
+      },
+      "expected": true,
+      "actual": ".6e1"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 5
+      },
+      "expected": true,
+      "actual": "6."
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 5
+      },
+      "expected": true,
+      "actual": "+.6e1"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 5
+      },
+      "expected": false,
+      "actual": "1_0"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 5
+      },
+      "expected": false,
+      "actual": "0x6"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 5
+      },
+      "expected": true,
+      "actual": "6e"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 5
+      },
+      "expected": true,
+      "actual": "e6"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "gt",
+        "value": 5
+      },
+      "expected": true,
+      "actual": " 7 "
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "exists"
+      },
+      "expected": true,
+      "actual": 0
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "exists"
+      },
+      "expected": true,
+      "actual": ""
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "exists"
+      },
+      "expected": true,
+      "actual": false
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "exists"
+      },
+      "expected": false,
+      "actual": null
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "exists"
+      },
+      "expected": false
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "exists"
+      },
+      "expected": true,
+      "actual": []
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "exists"
+      },
+      "expected": true,
+      "actual": {}
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "not_exists"
+      },
+      "expected": false,
+      "actual": 0
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "not_exists"
+      },
+      "expected": true,
+      "actual": null
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "not_exists"
+      },
+      "expected": true
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": {
+          "a": 1
+        }
+      },
+      "expected": true,
+      "actual": {
+        "a": 1
+      }
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": {
+          "a": 1
+        }
+      },
+      "expected": true,
+      "actual": "{\"a\":1}"
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": [
+          1,
+          2
+        ]
+      },
+      "expected": true,
+      "actual": [
+        1,
+        2
+      ]
+    },
+    {
+      "condition": {
+        "attribute": "x",
+        "op": "eq",
+        "value": [
+          1,
+          2
+        ]
+      },
+      "expected": true,
+      "actual": "[1,2]"
+    }
+  ],
+  "decisions": [
+    {
+      "variation": {
+        "id": 1,
+        "key": "weighted",
+        "status": "running",
+        "trafficPercent": 70,
+        "targeting": [],
+        "salt": "s1",
+        "winnerVariantId": null,
+        "variants": [
+          {
+            "id": 10,
+            "key": "a",
+            "weight": 1,
+            "isControl": true,
+            "payload": {
+              "n": "a"
+            }
+          },
+          {
+            "id": 11,
+            "key": "b",
+            "weight": 2,
+            "isControl": false,
+            "payload": {
+              "n": "b"
+            }
+          },
+          {
+            "id": 12,
+            "key": "c",
+            "weight": 3,
+            "isControl": false,
+            "payload": {
+              "n": "c"
+            }
+          },
+          {
+            "id": 13,
+            "key": "d",
+            "weight": 0,
+            "isControl": false,
+            "payload": {
+              "n": "d"
+            }
+          }
+        ],
+        "overrides": [],
+        "payloadSchema": []
+      },
+      "cases": [
+        {
+          "unitId": "u0",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u1",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u2",
+          "expected": {
+            "variant": "a",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u3",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u4",
+          "expected": {
+            "variant": "a",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u5",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u6",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u7",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u8",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u9",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u10",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u11",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u12",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u13",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u14",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u15",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u16",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u17",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u18",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u19",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u20",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u21",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u22",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u23",
+          "expected": {
+            "variant": "a",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u24",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u25",
+          "expected": {
+            "variant": "a",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u26",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u27",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u28",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u29",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u30",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u31",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u32",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u33",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u34",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u35",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u36",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u37",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u38",
+          "expected": {
+            "variant": "a",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u39",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u40",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u41",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u42",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u43",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u44",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u45",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u46",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u47",
+          "expected": {
+            "variant": "a",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u48",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u49",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u50",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u51",
+          "expected": {
+            "variant": "a",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u52",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u53",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u54",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u55",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u56",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u57",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u58",
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "u59",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "u1",
+          "sticky": 13,
+          "expected": {
+            "variant": "d",
+            "inExperiment": true,
+            "reason": "sticky"
+          }
+        },
+        {
+          "unitId": "u2",
+          "sticky": 12,
+          "expected": {
+            "variant": "c",
+            "inExperiment": true,
+            "reason": "sticky"
+          }
+        },
+        {
+          "unitId": "u3",
+          "sticky": 999,
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        }
+      ]
+    },
+    {
+      "variation": {
+        "id": 2,
+        "key": "targeted",
+        "status": "running",
+        "trafficPercent": 100,
+        "targeting": [
+          {
+            "attribute": "country",
+            "op": "in",
+            "value": [
+              "SE",
+              "NO"
+            ]
+          },
+          {
+            "attribute": "age",
+            "op": "gte",
+            "value": 18
+          }
+        ],
+        "salt": "t",
+        "winnerVariantId": null,
+        "variants": [
+          {
+            "id": 20,
+            "key": "x",
+            "weight": 1,
+            "isControl": true,
+            "payload": {
+              "n": "x"
+            }
+          },
+          {
+            "id": 21,
+            "key": "y",
+            "weight": 1,
+            "isControl": false,
+            "payload": {
+              "n": "y"
+            }
+          }
+        ],
+        "overrides": [
+          {
+            "attribute": "unitId",
+            "value": "qa-user",
+            "variantId": 21
+          },
+          {
+            "attribute": "beta",
+            "value": "true",
+            "variantId": 20
+          },
+          {
+            "attribute": "tier",
+            "value": "",
+            "variantId": 21
+          },
+          {
+            "attribute": "plan",
+            "value": "pro",
+            "variantId": 999
+          }
+        ],
+        "payloadSchema": []
+      },
+      "cases": [
+        {
+          "unitId": "t1",
+          "attributes": {
+            "country": "SE",
+            "age": 30
+          },
+          "expected": {
+            "variant": "y",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "t2",
+          "attributes": {
+            "country": "NO",
+            "age": "18"
+          },
+          "expected": {
+            "variant": "x",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "t3",
+          "attributes": {
+            "country": "DK",
+            "age": 30
+          },
+          "expected": {
+            "variant": "x",
+            "inExperiment": false,
+            "reason": "targeting_mismatch"
+          }
+        },
+        {
+          "unitId": "t4",
+          "attributes": {
+            "country": "SE",
+            "age": 17
+          },
+          "expected": {
+            "variant": "x",
+            "inExperiment": false,
+            "reason": "targeting_mismatch"
+          }
+        },
+        {
+          "unitId": "t5",
+          "attributes": {
+            "country": "SE"
+          },
+          "expected": {
+            "variant": "x",
+            "inExperiment": false,
+            "reason": "targeting_mismatch"
+          }
+        },
+        {
+          "unitId": "t6",
+          "attributes": {
+            "country": "SE",
+            "age": 40
+          },
+          "sticky": 21,
+          "expected": {
+            "variant": "y",
+            "inExperiment": true,
+            "reason": "sticky"
+          }
+        },
+        {
+          "unitId": "t7",
+          "attributes": {
+            "country": "DK",
+            "age": 40
+          },
+          "sticky": 21,
+          "expected": {
+            "variant": "x",
+            "inExperiment": false,
+            "reason": "targeting_mismatch"
+          }
+        },
+        {
+          "unitId": "qa-user",
+          "attributes": {},
+          "expected": {
+            "variant": "y",
+            "inExperiment": false,
+            "reason": "override"
+          }
+        },
+        {
+          "unitId": "t8",
+          "attributes": {
+            "beta": true
+          },
+          "expected": {
+            "variant": "x",
+            "inExperiment": false,
+            "reason": "override"
+          }
+        },
+        {
+          "unitId": "t9",
+          "attributes": {
+            "beta": "true",
+            "country": "SE",
+            "age": 20
+          },
+          "expected": {
+            "variant": "x",
+            "inExperiment": false,
+            "reason": "override"
+          }
+        },
+        {
+          "unitId": "t10",
+          "attributes": {
+            "tier": null,
+            "country": "SE",
+            "age": 20
+          },
+          "expected": {
+            "variant": "y",
+            "inExperiment": false,
+            "reason": "override"
+          }
+        },
+        {
+          "unitId": "t11",
+          "attributes": {
+            "plan": "pro",
+            "country": "SE",
+            "age": 20
+          },
+          "expected": {
+            "variant": "y",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "t12",
+          "attributes": {
+            "unitId": "qa-user",
+            "country": "SE",
+            "age": 20
+          },
+          "expected": {
+            "variant": "y",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        }
+      ]
+    },
+    {
+      "variation": {
+        "id": 3,
+        "key": "draft",
+        "status": "draft",
+        "trafficPercent": 100,
+        "targeting": [],
+        "salt": "s",
+        "winnerVariantId": null,
+        "variants": [
+          {
+            "id": 30,
+            "key": "ctl",
+            "weight": 1,
+            "isControl": true,
+            "payload": {
+              "n": "ctl"
+            }
+          },
+          {
+            "id": 31,
+            "key": "alt",
+            "weight": 1,
+            "isControl": false,
+            "payload": {
+              "n": "alt"
+            }
+          }
+        ],
+        "overrides": [],
+        "payloadSchema": []
+      },
+      "cases": [
+        {
+          "unitId": "p1",
+          "expected": {
+            "variant": "ctl",
+            "inExperiment": false,
+            "reason": "not_running"
+          }
+        },
+        {
+          "unitId": "p2",
+          "sticky": 31,
+          "expected": {
+            "variant": "ctl",
+            "inExperiment": false,
+            "reason": "not_running"
+          }
+        }
+      ]
+    },
+    {
+      "variation": {
+        "id": 3,
+        "key": "paused",
+        "status": "paused",
+        "trafficPercent": 100,
+        "targeting": [],
+        "salt": "s",
+        "winnerVariantId": null,
+        "variants": [
+          {
+            "id": 30,
+            "key": "ctl",
+            "weight": 1,
+            "isControl": true,
+            "payload": {
+              "n": "ctl"
+            }
+          },
+          {
+            "id": 31,
+            "key": "alt",
+            "weight": 1,
+            "isControl": false,
+            "payload": {
+              "n": "alt"
+            }
+          }
+        ],
+        "overrides": [],
+        "payloadSchema": []
+      },
+      "cases": [
+        {
+          "unitId": "p1",
+          "expected": {
+            "variant": "ctl",
+            "inExperiment": false,
+            "reason": "not_running"
+          }
+        },
+        {
+          "unitId": "p2",
+          "sticky": 31,
+          "expected": {
+            "variant": "ctl",
+            "inExperiment": false,
+            "reason": "not_running"
+          }
+        }
+      ]
+    },
+    {
+      "variation": {
+        "id": 4,
+        "key": "done",
+        "status": "completed",
+        "trafficPercent": 100,
+        "targeting": [],
+        "salt": "s",
+        "winnerVariantId": 41,
+        "variants": [
+          {
+            "id": 40,
+            "key": "ctl",
+            "weight": 1,
+            "isControl": true,
+            "payload": {
+              "n": "ctl"
+            }
+          },
+          {
+            "id": 41,
+            "key": "win",
+            "weight": 1,
+            "isControl": false,
+            "payload": {
+              "n": "win"
+            }
+          }
+        ],
+        "overrides": [],
+        "payloadSchema": []
+      },
+      "cases": [
+        {
+          "unitId": "c1",
+          "expected": {
+            "variant": "win",
+            "inExperiment": false,
+            "reason": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "variation": {
+        "id": 5,
+        "key": "done-no-winner",
+        "status": "completed",
+        "trafficPercent": 100,
+        "targeting": [],
+        "salt": "s",
+        "winnerVariantId": null,
+        "variants": [
+          {
+            "id": 50,
+            "key": "first",
+            "weight": 1,
+            "isControl": false,
+            "payload": {
+              "n": "first"
+            }
+          },
+          {
+            "id": 51,
+            "key": "ctl",
+            "weight": 1,
+            "isControl": true,
+            "payload": {
+              "n": "ctl"
+            }
+          }
+        ],
+        "overrides": [],
+        "payloadSchema": []
+      },
+      "cases": [
+        {
+          "unitId": "c1",
+          "expected": {
+            "variant": "ctl",
+            "inExperiment": false,
+            "reason": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "variation": {
+        "id": 6,
+        "key": "no-control",
+        "status": "running",
+        "trafficPercent": 0,
+        "targeting": [],
+        "salt": "s",
+        "winnerVariantId": null,
+        "variants": [
+          {
+            "id": 60,
+            "key": "first",
+            "weight": 1,
+            "isControl": false,
+            "payload": {
+              "n": "first"
+            }
+          },
+          {
+            "id": 61,
+            "key": "second",
+            "weight": 1,
+            "isControl": false,
+            "payload": {
+              "n": "second"
+            }
+          }
+        ],
+        "overrides": [],
+        "payloadSchema": []
+      },
+      "cases": [
+        {
+          "unitId": "n1",
+          "expected": {
+            "variant": "first",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        }
+      ]
+    },
+    {
+      "variation": {
+        "id": 7,
+        "key": "zero-weights",
+        "status": "running",
+        "trafficPercent": 100,
+        "targeting": [],
+        "salt": "s",
+        "winnerVariantId": null,
+        "variants": [
+          {
+            "id": 70,
+            "key": "a",
+            "weight": 0,
+            "isControl": true,
+            "payload": {
+              "n": "a"
+            }
+          },
+          {
+            "id": 71,
+            "key": "b",
+            "weight": 0,
+            "isControl": false,
+            "payload": {
+              "n": "b"
+            }
+          }
+        ],
+        "overrides": [],
+        "payloadSchema": []
+      },
+      "cases": [
+        {
+          "unitId": "z1",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "no_variants"
+          }
+        }
+      ]
+    },
+    {
+      "variation": {
+        "id": 8,
+        "key": "empty",
+        "status": "running",
+        "trafficPercent": 100,
+        "targeting": [],
+        "salt": "s",
+        "winnerVariantId": null,
+        "variants": [],
+        "overrides": [],
+        "payloadSchema": []
+      },
+      "cases": [
+        {
+          "unitId": "e1",
+          "expected": {
+            "variant": null,
+            "inExperiment": false,
+            "reason": "no_variants"
+          }
+        }
+      ]
+    },
+    {
+      "variation": {
+        "id": 9,
+        "key": "half",
+        "status": "running",
+        "trafficPercent": 50,
+        "targeting": [],
+        "salt": "h",
+        "winnerVariantId": null,
+        "variants": [
+          {
+            "id": 90,
+            "key": "a",
+            "weight": 1,
+            "isControl": true,
+            "payload": {
+              "n": "a"
+            }
+          },
+          {
+            "id": 91,
+            "key": "b",
+            "weight": 1,
+            "isControl": false,
+            "payload": {
+              "n": "b"
+            }
+          }
+        ],
+        "overrides": [],
+        "payloadSchema": []
+      },
+      "cases": [
+        {
+          "unitId": "h0",
+          "expected": {
+            "variant": "a",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "h1",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h2",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h3",
+          "expected": {
+            "variant": "a",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "h4",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h5",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h6",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h7",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h8",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h9",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h10",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "h11",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "h12",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "h13",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "h14",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "h15",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "h16",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "h17",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "h18",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h19",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h20",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h21",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h22",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h23",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h24",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h25",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h26",
+          "expected": {
+            "variant": "a",
+            "inExperiment": false,
+            "reason": "traffic_excluded"
+          }
+        },
+        {
+          "unitId": "h27",
+          "expected": {
+            "variant": "b",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "h28",
+          "expected": {
+            "variant": "a",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        },
+        {
+          "unitId": "h29",
+          "expected": {
+            "variant": "a",
+            "inExperiment": true,
+            "reason": "bucketed"
+          }
+        }
+      ]
+    }
+  ]
+}

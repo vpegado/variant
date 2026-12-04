@@ -39,6 +39,10 @@ struct ServeArgs {
     admin_email: Option<String>,
     #[arg(long, env = "VARIANT_ADMIN_PASSWORD", hide_env_values = true)]
     admin_password: Option<String>,
+    /// Shared secret for the Cloudflare edge (edge/), at least 32 characters.
+    /// Enables the /api/v1/edge endpoints.
+    #[arg(long, env = "VARIANT_EDGE_SECRET", hide_env_values = true)]
+    edge_secret: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -80,7 +84,17 @@ async fn main() -> anyhow::Result<()> {
                 secure_cookies,
                 admin_email,
                 admin_password,
+                edge_secret,
             } = cli.serve;
+            let edge_secret = edge_secret.filter(|s| !s.trim().is_empty());
+            if let Some(s) = &edge_secret {
+                anyhow::ensure!(
+                    s.trim().len() >= variant_server::edge::MIN_SECRET_LEN,
+                    "VARIANT_EDGE_SECRET must be at least {} characters",
+                    variant_server::edge::MIN_SECRET_LEN
+                );
+                tracing::info!("edge endpoints enabled");
+            }
             if db::count_users(&pool).await? == 0 {
                 match (admin_email, admin_password) {
                     (Some(email), Some(password)) => {
@@ -97,6 +111,7 @@ async fn main() -> anyhow::Result<()> {
                 db: pool,
                 secure_cookies,
                 public_url: public_url.trim_end_matches('/').to_owned(),
+                edge_secret: edge_secret.map(|s| s.trim().to_owned()),
             };
             let listener = tokio::net::TcpListener::bind(&bind)
                 .await

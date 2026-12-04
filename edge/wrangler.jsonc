@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "variant-edge",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-25",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [{ "name": "SERVICES", "class_name": "ServiceObject" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ServiceObject"] }],
+  "vars": {
+    // Your Variant server. Set the shared secret with: wrangler secret put EDGE_SECRET
+    "ORIGIN_URL": "http://localhost:8080",
+    "CONFIG_TTL_SECONDS": "10"
+  },
+  "observability": { "enabled": true }
+}

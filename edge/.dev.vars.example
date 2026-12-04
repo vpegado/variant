@@ -1,0 +1,2 @@
+# Copy to .dev.vars for `npm run dev`. Same value as the server's VARIANT_EDGE_SECRET.
+EDGE_SECRET=change-me-to-at-least-32-random-characters

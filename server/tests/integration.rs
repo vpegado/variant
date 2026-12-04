@@ -31,6 +31,7 @@ async fn harness() -> Harness {
         db: pool.clone(),
         secure_cookies: false,
         public_url: "http://localhost:8080".into(),
+        edge_secret: None,
     };
     Harness {
         app: app(state),

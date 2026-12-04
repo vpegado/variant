@@ -38,6 +38,7 @@ async fn server() -> Server {
         db: pool.clone(),
         secure_cookies: false,
         public_url: url.clone(),
+        edge_secret: None,
     };
     tokio::spawn(async move { axum::serve(listener, app(state)).await.unwrap() });
     Server {

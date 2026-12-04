@@ -19,6 +19,7 @@ Organization ─┬─ Team ─┬─ Service ─┬─ API keys
 | `server/`                | Rust service: HTTP API and dashboard (axum, SQLite, htmx 4.0.2) |
 | `clients/typescript/`    | `@variant/client`, the TypeScript client (no runtime dependencies) |
 | `clients/rust/`          | `variant-client`, the Rust client (async, Tokio + reqwest)     |
+| `edge/`                  | The app-facing API on Cloudflare Workers, one SQLite Durable Object per service |
 | `examples/nextjs-shop/`  | Next.js 16 reference shop that uses the client and service      |
 | `examples/rust-landing/` | Variant's marketing page in Rust and htmx, A/B testing itself with the Rust client |
 
@@ -63,6 +64,7 @@ any SQLite file (`sqlite3 variant.db ".backup backup.db"`).
 | `VARIANT_PUBLIC_URL`     | `http://localhost:8080` | Base URL shown in integration snippets |
 | `VARIANT_ADMIN_EMAIL` / `VARIANT_ADMIN_PASSWORD` | – | Creates the first user when no users exist |
 | `VARIANT_SECURE_COOKIES` | `false`                 | Set `true` behind HTTPS |
+| `VARIANT_EDGE_SECRET`    | –                       | Shared secret for the [Cloudflare edge](#cloudflare-edge), at least 32 characters; enables `/api/v1/edge/*` |
 | `RUST_LOG`               | `info`                  | Log filter |
 
 CLI: `variant serve` (default), `variant create-user --email … --password …`
@@ -372,6 +374,22 @@ curl -X PUT http://localhost:8080/api/v1/manage/services/acme%2Fweb%2Fstorefront
 | `POST /services/{service}/variations/{key}/status` | launch |
 | `GET /services/{service}/variations/{key}/results?goal=` | read |
 
+## Cloudflare edge
+
+[`edge/`](edge) serves `resolve`, `events` and `variations` from Cloudflare
+Workers, with one SQLite Durable Object per service. Apps point their client
+at the Worker instead of the server and keep their API keys. The server stays
+the source of truth for configuration and statistics:
+
+- The edge fetches each service's configuration from the server and caches it
+  for 10 seconds.
+- On first use, it imports the assignments the server already made.
+- It delivers what it records back to the server, exactly once.
+
+The dashboard therefore works as before. Its engine is a TypeScript port of
+the Rust engine, checked against a shared fixture so both put a visitor in the
+same variant. See [`edge/README.md`](edge/README.md) for setup and limits.
+
 ## Statistics
 
 Per variant the dashboard shows impressions, exposed units (distinct units
@@ -388,6 +406,7 @@ cd server && cargo test && cargo clippy --all-targets
 cd clients/typescript && npm install && npm test
 cd clients/rust && cargo test && cargo clippy --all-targets
 cd examples/rust-landing && cargo clippy --all-targets
+cd edge && npm install && npm test
 cd examples/nextjs-shop && npm run build
 ```
 
@@ -401,5 +420,9 @@ cd examples/nextjs-shop && npm run build
 - Access tokens for the management API and MCP are also stored as SHA-256
   hashes, belong to a user, carry scopes, and can be revoked. `/mcp` refuses
   browser requests from other origins.
+- The edge authenticates to the server with `VARIANT_EDGE_SECRET`, which lets
+  it read any service's configuration and record events for it. Keep it as
+  secret as a database password. Without it set, the edge endpoints do not
+  exist. The edge sends only SHA-256 hashes of API keys.
 - Every dashboard user can manage every organization, and so can their tokens.
   Per-organization roles are not implemented yet.

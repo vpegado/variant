@@ -3,6 +3,7 @@
 pub mod api;
 pub mod codegen;
 pub mod db;
+pub mod edge;
 pub mod engine;
 pub mod manage;
 pub mod manage_api;
@@ -22,12 +23,15 @@ pub struct AppState {
     pub secure_cookies: bool,
     /// Public base URL, shown in integration snippets.
     pub public_url: String,
+    /// Shared secret of the edge (edge/); the edge endpoints exist only when set.
+    pub edge_secret: Option<String>,
 }
 
 pub fn app(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .merge(api::router())
+        .merge(edge::router())
         .merge(manage_api::router())
         .merge(mcp::router())
         .merge(web::router(state.clone()))

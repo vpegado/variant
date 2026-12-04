@@ -337,18 +337,22 @@ pub async fn revoke_api_key(db: &Db, service_id: i64, id: i64) -> Result<()> {
 
 /// Resolve an API key to its service id, recording (at most once a minute) that it was used.
 pub async fn authenticate_api_key(db: &Db, key: &str) -> Result<Option<i64>> {
-    let hash = sha256_hex(key);
+    service_for_key_hash(db, &sha256_hex(key)).await
+}
+
+/// Like [`authenticate_api_key`], for a key the caller has already hashed (the edge).
+pub async fn service_for_key_hash(db: &Db, hash: &str) -> Result<Option<i64>> {
     let service_id: Option<i64> = sqlx::query_scalar(
         "SELECT service_id FROM api_keys WHERE key_hash = ?1 AND revoked_at IS NULL",
     )
-    .bind(&hash)
+    .bind(hash)
     .fetch_optional(db)
     .await?;
     if service_id.is_some() {
         let now = now_ms();
         sqlx::query("UPDATE api_keys SET last_used_at = ?1 WHERE key_hash = ?2 AND (last_used_at IS NULL OR last_used_at < ?3)")
             .bind(now)
-            .bind(&hash)
+            .bind(hash)
             .bind(now - 60_000)
             .execute(db)
             .await?;
@@ -1317,4 +1321,150 @@ pub async fn set_variant_position(
         .execute(db)
         .await?;
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Edge sync
+
+/// One stored assignment, with the cursor to continue paging after it.
+#[derive(Debug, Clone, FromRow)]
+pub struct AssignmentRow {
+    pub cursor: i64,
+    pub variation_id: i64,
+    pub unit_id: String,
+    pub variant_id: i64,
+}
+
+/// A service's assignments in storage order, `limit` at a time after `cursor`.
+pub async fn assignments_page(
+    db: &Db,
+    service_id: i64,
+    cursor: i64,
+    limit: i64,
+) -> Result<Vec<AssignmentRow>> {
+    sqlx::query_as(
+        "SELECT a.rowid AS cursor, a.variation_id, a.unit_id, a.variant_id FROM assignments a
+         JOIN variations v ON v.id = a.variation_id
+         WHERE v.service_id = ?1 AND a.rowid > ?2 ORDER BY a.rowid LIMIT ?3",
+    )
+    .bind(service_id)
+    .bind(cursor)
+    .bind(limit)
+    .fetch_all(db)
+    .await
+}
+
+/// What an edge source recorded: an assignment, an impression or a conversion.
+#[derive(Debug, Clone)]
+pub struct EdgeRecord {
+    pub seq: i64,
+    pub kind: EdgeKind,
+    pub variation_id: i64,
+    pub variant_id: i64,
+    pub unit_id: String,
+    pub at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub enum EdgeKind {
+    Assign,
+    Impression,
+    Conversion { goal: String, value: Option<f64> },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IngestOutcome {
+    /// The highest sequence number now delivered from this source.
+    pub acked_seq: i64,
+    pub inserted: u64,
+    /// Already delivered, or referring to a variant that no longer exists in the service.
+    pub skipped: u64,
+}
+
+/// Store an edge source's records in one transaction. Records at or below the
+/// source's last delivered sequence number are skipped, so a batch that is
+/// sent again (after a lost response) is recorded once.
+pub async fn ingest_edge(
+    db: &Db,
+    service_id: i64,
+    source: &str,
+    records: &[EdgeRecord],
+) -> Result<IngestOutcome> {
+    // Only rows whose variant belongs to the variation, in this service.
+    const BELONGS: &str =
+        "EXISTS (SELECT 1 FROM variants x JOIN variations v ON v.id = x.variation_id
+         WHERE x.id = ?3 AND x.variation_id = ?1 AND v.service_id = ?5)";
+    let mut tx = db.begin().await?;
+    let last: i64 = sqlx::query_scalar(
+        "SELECT last_seq FROM edge_sources WHERE service_id = ?1 AND source = ?2",
+    )
+    .bind(service_id)
+    .bind(source)
+    .fetch_optional(&mut *tx)
+    .await?
+    .unwrap_or(0);
+    let mut out = IngestOutcome {
+        acked_seq: last,
+        ..Default::default()
+    };
+    for r in records {
+        out.acked_seq = out.acked_seq.max(r.seq);
+        if r.seq <= last {
+            out.skipped += 1;
+            continue;
+        }
+        let (goal, value, sql) = match &r.kind {
+            EdgeKind::Assign => (
+                None,
+                None,
+                format!(
+                    "INSERT OR IGNORE INTO assignments (variation_id, unit_id, variant_id, assigned_at)
+                     SELECT ?1, ?2, ?3, ?4 WHERE {BELONGS}"
+                ),
+            ),
+            EdgeKind::Impression => (
+                None,
+                None,
+                format!(
+                    "INSERT INTO events (variation_id, variant_id, unit_id, kind, created_at)
+                     SELECT ?1, ?3, ?2, 'impression', ?4 WHERE {BELONGS}"
+                ),
+            ),
+            EdgeKind::Conversion { goal, value } => (
+                Some(goal.as_str()),
+                *value,
+                format!(
+                    "INSERT INTO events (variation_id, variant_id, unit_id, kind, goal, value, created_at)
+                     SELECT ?1, ?3, ?2, 'conversion', ?6, ?7, ?4 WHERE {BELONGS}"
+                ),
+            ),
+        };
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(r.variation_id)
+            .bind(&r.unit_id)
+            .bind(r.variant_id)
+            .bind(r.at)
+            .bind(service_id);
+        if let EdgeKind::Conversion { .. } = r.kind {
+            query = query.bind(goal).bind(value);
+        }
+        let done = query.execute(&mut *tx).await?;
+        if done.rows_affected() > 0 {
+            out.inserted += 1;
+        } else {
+            out.skipped += 1;
+        }
+    }
+    sqlx::query(
+        "INSERT INTO edge_sources (service_id, source, last_seq, last_ingest_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (service_id, source) DO UPDATE SET last_seq = excluded.last_seq, last_ingest_at = excluded.last_ingest_at",
+    )
+    .bind(service_id)
+    .bind(source)
+    .bind(out.acked_seq)
+    .bind(now_ms())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(out)
 }
