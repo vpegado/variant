@@ -1,10 +1,12 @@
 //! Self-serve dashboard: server-rendered HTML driven by htmx 4.
 
 pub mod auth;
+mod authz;
 pub mod cf_access;
 mod chart;
 mod hierarchy;
 mod highlight;
+mod members;
 mod tokens;
 pub mod ui;
 mod variation;
@@ -100,10 +102,31 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/variations/{id}/reset", post(variation::reset))
         .route("/tokens", get(tokens::page).post(tokens::create))
         .route("/tokens/{id}", delete(tokens::revoke))
+        // Members and invites.
+        .route("/orgs/{id}/members", post(members::add_org_member))
+        .route(
+            "/orgs/{id}/members/{user_id}",
+            post(members::set_org_role).delete(members::remove_org_member),
+        )
+        .route(
+            "/orgs/{id}/invites/{invite_id}",
+            delete(members::revoke_invite),
+        )
+        .route("/teams/{id}/members", post(members::add_team_member))
+        .route(
+            "/teams/{id}/members/{user_id}",
+            post(members::set_team_role).delete(members::remove_team_member),
+        )
+        // Inner layer: runs after require_user, once the route is known.
+        .route_layer(from_fn_with_state(state.clone(), authz::authorize))
         .layer(from_fn_with_state(state, auth::require_user));
 
     let dashboard = Router::new()
         .route("/login", get(auth::login_page).post(auth::login))
+        .route(
+            "/invite/{token}",
+            get(members::invite_page).post(members::accept_invite),
+        )
         .route(&ui::HTMX_PATH[BASE.len()..], get(htmx_js))
         .route("/assets/app.css", get(app_css))
         .merge(protected);
@@ -148,6 +171,9 @@ pub enum WebError {
     /// A dependency is down; the message is shown to the user.
     #[error("{0}")]
     Unavailable(String),
+    /// The user may not do this; the message says why.
+    #[error("{0}")]
+    Forbidden(String),
 }
 
 impl IntoResponse for WebError {
@@ -158,6 +184,7 @@ impl IntoResponse for WebError {
                 "That page does not exist (any more).",
             ),
             WebError::Unavailable(message) => (StatusCode::SERVICE_UNAVAILABLE, message.as_str()),
+            WebError::Forbidden(message) => (StatusCode::FORBIDDEN, message.as_str()),
             other => {
                 tracing::error!(error = %other, "dashboard request failed");
                 (

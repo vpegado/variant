@@ -99,7 +99,10 @@ impl FromRequestParts<AppState> for TokenAuth {
             .filter(|t| t.starts_with(db::ACCESS_TOKEN_PREFIX))
             .ok_or_else(|| AuthError.into_response())?;
         match db::authenticate_access_token(&state.db, token).await {
-            Ok(Some(t)) => Ok(TokenAuth(Actor::from_token(&t))),
+            Ok(Some(t)) => match Actor::load(&state.db, &t).await {
+                Ok(actor) => Ok(TokenAuth(actor)),
+                Err(e) => Err(ApiError(ManageError::from(e)).into_response()),
+            },
             Ok(None) => Err(AuthError.into_response()),
             Err(e) => Err(ApiError(ManageError::from(e)).into_response()),
         }

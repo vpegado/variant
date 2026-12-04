@@ -70,8 +70,47 @@ any SQLite file (`sqlite3 variant.db ".backup backup.db"`).
 | `VARIANT_PASSWORD_LOGIN` | `true`                  | Allow email and password sign-in; `false` leaves only Cloudflare Access |
 | `RUST_LOG`               | `info`                  | Log filter |
 
-CLI: `variant serve` (default), `variant create-user --email … --password …`
-(also resets a password), `variant seed-demo [--api-key …]`.
+CLI: `variant serve` (default), `variant create-user --email … --password …
+[--admin]` (also resets a password; `--admin` makes an instance admin),
+`variant seed-demo [--api-key …]`.
+
+## Members and roles
+
+Everyone works inside organizations and teams they are a member of, and sees
+nothing else.
+
+| Action | viewer | editor | maintainer | org admin | org owner |
+|---|:-:|:-:|:-:|:-:|:-:|
+| See services, variations and results | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Create and edit draft variations | | ✓ | ✓ | ✓ | ✓ |
+| Start, pause, complete and reopen experiments; edit ones that have run | | | ✓ | ✓ | ✓ |
+| Services, context parameters, API keys | | | ✓ | ✓ | ✓ |
+| Teams, team members, organization members | | | | ✓ | ✓ |
+| Owners, deleting the organization | | | | | ✓ |
+
+- **Organization roles** are owner, admin and member. Owners and admins can
+  do everything in every team of the organization. Members get access per
+  team, and see only their own teams.
+- **Team roles** are maintainer, editor and viewer.
+- **Instance admins** run the server: they create organizations and have an
+  owner's rights in all of them. The first user is one; `variant create-user
+  --admin` makes more. Whoever creates an organization owns it.
+- An organization always has an owner: the last one cannot be removed or
+  demoted. Only owners make, change or remove owners.
+
+**Adding people.** Owners and admins add members by email on the organization
+or team page. Someone who already has a user gets the role at once. Anyone
+else gets an invite, applied the first time they sign in with that email,
+with a password or through Cloudflare Access. With password sign-in on, the
+invite also has a link (shown once) where they choose a password. Invites
+expire after 7 days and can be revoked. A user created without an invite (by
+`create-user`, or by Cloudflare Access) has no memberships until someone adds
+them.
+
+Membership changes are in the audit log, shown on the organization page.
+Upgrading keeps existing installations as they were: every existing user
+becomes owner of every existing organization, and the first user becomes
+instance admin.
 
 ## How variants are resolved
 
@@ -292,6 +331,10 @@ user, with a **personal access token** (`vpat_…`) created under **Access
 tokens** in the dashboard. Service API keys (`vk_…`) can't change anything,
 because they may end up in browsers.
 
+A token can never do more than its user: it can do what both its scopes and
+its user's [roles](#members-and-roles) allow, and it sees only what its user
+sees. A refusal names the missing scope or role.
+
 A token has scopes. `read` is always included:
 
 | Scope    | Allows |
@@ -457,5 +500,11 @@ on if the server can also be reached without going through Cloudflare.
   Cloudflare cannot forge one. Only RS256 tokens for the configured audience
   and team are accepted; the team's keys are cached for an hour and refetched
   early (at most every 30 seconds) for an unknown key id.
-- Every dashboard user can manage every organization, and so can their tokens.
-  Per-organization roles are not implemented yet.
+- Every dashboard route, management API operation and MCP tool checks the
+  user's [role](#members-and-roles). The dashboard has one table of what each
+  route needs, and refuses routes missing from it. Things a user cannot see
+  are answered as not found, so their existence does not leak.
+- Invite links are shown once and stored as SHA-256 hashes. An invite is
+  applied to whoever signs in with its email, so it is only as safe as the
+  sign-in: with Cloudflare Access, emails are verified; with passwords, users
+  are made by admins or through the link.

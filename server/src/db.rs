@@ -66,9 +66,12 @@ pub async fn count_users(db: &Db) -> Result<i64> {
         .await
 }
 
+/// Create a user, or set an existing user's password. The first user of an
+/// installation becomes its instance admin.
 pub async fn upsert_user(db: &Db, email: &str, password_hash: &str) -> Result<()> {
     sqlx::query(
-        "INSERT INTO users (email, password_hash, created_at) VALUES (?1, ?2, ?3)
+        "INSERT INTO users (email, password_hash, created_at, is_admin)
+         VALUES (?1, ?2, ?3, NOT EXISTS (SELECT 1 FROM users))
          ON CONFLICT (email) DO UPDATE SET password_hash = excluded.password_hash",
     )
     .bind(email)
@@ -1253,6 +1256,7 @@ pub async fn authenticate_access_token(db: &Db, token: &str) -> Result<Option<Ac
 #[derive(Debug, Clone, FromRow)]
 pub struct AuditEntry {
     pub id: i64,
+    pub organization_id: Option<i64>,
     pub at: i64,
     pub token_name: String,
     pub user_email: Option<String>,
@@ -1264,23 +1268,29 @@ pub struct AuditEntry {
 
 pub struct NewAudit<'a> {
     pub user_id: i64,
+    /// The access token's name, or `DASHBOARD` for changes made in the dashboard.
     pub token_name: &'a str,
     pub action: &'a str,
     pub summary: &'a str,
+    pub organization_id: Option<i64>,
     pub service_id: Option<i64>,
     pub variation_id: Option<i64>,
 }
 
+/// `token_name` of audit entries made in the dashboard rather than with a token.
+pub const DASHBOARD: &str = "dashboard";
+
 pub async fn audit(db: &Db, entry: NewAudit<'_>) -> Result<()> {
     sqlx::query(
-        "INSERT INTO audit_log (at, user_id, token_name, action, summary, service_id, variation_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO audit_log (at, user_id, token_name, action, summary, organization_id, service_id, variation_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )
     .bind(now_ms())
     .bind(entry.user_id)
     .bind(entry.token_name)
     .bind(entry.action)
     .bind(entry.summary)
+    .bind(entry.organization_id)
     .bind(entry.service_id)
     .bind(entry.variation_id)
     .execute(db)
@@ -1288,24 +1298,51 @@ pub async fn audit(db: &Db, entry: NewAudit<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Newest first. Filter by service or variation, or neither for everything.
-pub async fn list_audit(
-    db: &Db,
-    service_id: Option<i64>,
-    variation_id: Option<i64>,
-    limit: i64,
-) -> Result<Vec<AuditEntry>> {
+/// Which audit entries a listing may show.
+pub enum AuditScope<'a> {
+    /// One service's entries.
+    Service(i64),
+    /// One variation's entries.
+    Variation(i64),
+    /// One organization's membership changes.
+    Organization(i64),
+    /// Entries of these services and organizations; `None` means every entry.
+    Visible(Option<(&'a [i64], &'a [i64])>),
+}
+
+/// Newest first.
+pub async fn list_audit(db: &Db, scope: AuditScope<'_>, limit: i64) -> Result<Vec<AuditEntry>> {
+    let (mut service, mut variation, mut org, mut visible) = (None, None, None, None);
+    match scope {
+        AuditScope::Service(id) => service = Some(id),
+        AuditScope::Variation(id) => variation = Some(id),
+        AuditScope::Organization(id) => org = Some(id),
+        AuditScope::Visible(None) => {}
+        AuditScope::Visible(Some(ids)) => visible = Some(ids),
+    }
     sqlx::query_as(
-        "SELECT a.id, a.at, a.token_name, u.email AS user_email, a.action, a.summary, a.service_id, a.variation_id
+        "SELECT a.id, a.organization_id, a.at, a.token_name, u.email AS user_email, a.action, a.summary, a.service_id, a.variation_id
          FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
-         WHERE (?1 IS NULL OR a.service_id = ?1) AND (?2 IS NULL OR a.variation_id = ?2)
-         ORDER BY a.at DESC, a.id DESC LIMIT ?3",
+         WHERE (?1 IS NULL OR a.service_id = ?1)
+           AND (?2 IS NULL OR a.variation_id = ?2)
+           AND (?3 IS NULL OR (a.organization_id = ?3 AND a.service_id IS NULL))
+           AND (?4 IS NULL
+                OR a.service_id IN (SELECT value FROM json_each(?4))
+                OR (a.service_id IS NULL AND a.organization_id IN (SELECT value FROM json_each(?5))))
+         ORDER BY a.at DESC, a.id DESC LIMIT ?6",
     )
-    .bind(service_id)
-    .bind(variation_id)
+    .bind(service)
+    .bind(variation)
+    .bind(org)
+    .bind(visible.map(|(services, _)| json_ids(services)))
+    .bind(json_ids(visible.map(|(_, orgs)| orgs).unwrap_or_default()))
     .bind(limit)
     .fetch_all(db)
     .await
+}
+
+fn json_ids(ids: &[i64]) -> String {
+    serde_json::to_string(ids).expect("ids serialize")
 }
 
 pub async fn set_variant_position(
@@ -1467,4 +1504,389 @@ pub async fn ingest_edge(
     .await?;
     tx.commit().await?;
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Members, roles and invites
+
+/// A user's instance-admin flag and memberships, as stored.
+pub struct Memberships {
+    pub is_admin: bool,
+    /// (organization id, role)
+    pub orgs: Vec<(i64, String)>,
+    /// (team id, organization id, role)
+    pub teams: Vec<(i64, i64, String)>,
+}
+
+pub async fn memberships(db: &Db, user_id: i64) -> Result<Memberships> {
+    let is_admin: bool = sqlx::query_scalar("SELECT is_admin FROM users WHERE id = ?1")
+        .bind(user_id)
+        .fetch_optional(db)
+        .await?
+        .unwrap_or(false);
+    let orgs =
+        sqlx::query_as("SELECT organization_id, role FROM organization_members WHERE user_id = ?1")
+            .bind(user_id)
+            .fetch_all(db)
+            .await?;
+    let teams = sqlx::query_as(
+        "SELECT m.team_id, t.organization_id, m.role
+         FROM team_members m JOIN teams t ON t.id = m.team_id WHERE m.user_id = ?1",
+    )
+    .bind(user_id)
+    .fetch_all(db)
+    .await?;
+    Ok(Memberships {
+        is_admin,
+        orgs,
+        teams,
+    })
+}
+
+pub async fn set_user_admin(db: &Db, email: &str, admin: bool) -> Result<bool> {
+    let done = sqlx::query("UPDATE users SET is_admin = ?2 WHERE email = ?1")
+        .bind(email)
+        .bind(admin)
+        .execute(db)
+        .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct Member {
+    pub user_id: i64,
+    pub email: String,
+    pub role: String,
+}
+
+pub async fn org_members(db: &Db, org_id: i64) -> Result<Vec<Member>> {
+    sqlx::query_as(
+        "SELECT m.user_id, u.email, m.role FROM organization_members m JOIN users u ON u.id = m.user_id
+         WHERE m.organization_id = ?1
+         ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.email",
+    )
+    .bind(org_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn team_members(db: &Db, team_id: i64) -> Result<Vec<Member>> {
+    sqlx::query_as(
+        "SELECT m.user_id, u.email, m.role FROM team_members m JOIN users u ON u.id = m.user_id
+         WHERE m.team_id = ?1
+         ORDER BY CASE m.role WHEN 'maintainer' THEN 0 WHEN 'editor' THEN 1 ELSE 2 END, u.email",
+    )
+    .bind(team_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn org_role(db: &Db, org_id: i64, user_id: i64) -> Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT role FROM organization_members WHERE organization_id = ?1 AND user_id = ?2",
+    )
+    .bind(org_id)
+    .bind(user_id)
+    .fetch_optional(db)
+    .await
+}
+
+pub async fn count_org_owners(db: &Db, org_id: i64) -> Result<i64> {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM organization_members WHERE organization_id = ?1 AND role = 'owner'",
+    )
+    .bind(org_id)
+    .fetch_one(db)
+    .await
+}
+
+/// Add a user to an organization or change their role there.
+pub async fn set_org_member(db: &Db, org_id: i64, user_id: i64, role: &str) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO organization_members (organization_id, user_id, role, created_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (organization_id, user_id) DO UPDATE SET role = excluded.role",
+    )
+    .bind(org_id)
+    .bind(user_id)
+    .bind(role)
+    .bind(now_ms())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Make a user a plain member of an organization unless they already belong to it.
+async fn ensure_org_member<'c>(
+    conn: impl sqlx::SqliteExecutor<'c>,
+    org_id: i64,
+    user_id: i64,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO organization_members (organization_id, user_id, role, created_at) VALUES (?1, ?2, 'member', ?3)
+         ON CONFLICT (organization_id, user_id) DO NOTHING",
+    )
+    .bind(org_id)
+    .bind(user_id)
+    .bind(now_ms())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Remove a user from an organization and from all its teams.
+pub async fn remove_org_member(db: &Db, org_id: i64, user_id: i64) -> Result<()> {
+    let mut tx = db.begin().await?;
+    sqlx::query(
+        "DELETE FROM team_members WHERE user_id = ?2
+         AND team_id IN (SELECT id FROM teams WHERE organization_id = ?1)",
+    )
+    .bind(org_id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM organization_members WHERE organization_id = ?1 AND user_id = ?2")
+        .bind(org_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
+}
+
+/// Add a user to a team (and to its organization, as a member) or change their team role.
+pub async fn set_team_member(
+    db: &Db,
+    org_id: i64,
+    team_id: i64,
+    user_id: i64,
+    role: &str,
+) -> Result<()> {
+    let mut tx = db.begin().await?;
+    ensure_org_member(&mut *tx, org_id, user_id).await?;
+    sqlx::query(
+        "INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role",
+    )
+    .bind(team_id)
+    .bind(user_id)
+    .bind(role)
+    .bind(now_ms())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
+pub async fn remove_team_member(db: &Db, team_id: i64, user_id: i64) -> Result<()> {
+    sqlx::query("DELETE FROM team_members WHERE team_id = ?1 AND user_id = ?2")
+        .bind(team_id)
+        .bind(user_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Where a team, service or variation sits: (organization id, team id).
+pub async fn team_place(db: &Db, team_id: i64) -> Result<Option<(i64, i64)>> {
+    sqlx::query_as("SELECT organization_id, id FROM teams WHERE id = ?1")
+        .bind(team_id)
+        .fetch_optional(db)
+        .await
+}
+
+pub async fn service_place(db: &Db, service_id: i64) -> Result<Option<(i64, i64)>> {
+    sqlx::query_as(
+        "SELECT t.organization_id, t.id FROM services s JOIN teams t ON t.id = s.team_id WHERE s.id = ?1",
+    )
+    .bind(service_id)
+    .fetch_optional(db)
+    .await
+}
+
+/// (organization id, team id, status)
+pub async fn variation_place(db: &Db, variation_id: i64) -> Result<Option<(i64, i64, String)>> {
+    sqlx::query_as(
+        "SELECT t.organization_id, t.id, v.status FROM variations v
+         JOIN services s ON s.id = v.service_id JOIN teams t ON t.id = s.team_id WHERE v.id = ?1",
+    )
+    .bind(variation_id)
+    .fetch_optional(db)
+    .await
+}
+
+pub const INVITE_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
+
+#[derive(Debug, Clone, FromRow)]
+pub struct Invite {
+    pub id: i64,
+    pub organization_id: i64,
+    pub org_name: String,
+    pub team_id: Option<i64>,
+    pub team_name: Option<String>,
+    pub email: String,
+    pub role: String,
+    pub expires_at: i64,
+}
+
+const INVITE_COLUMNS: &str = "i.id, i.organization_id, o.name AS org_name, i.team_id, t.name AS team_name, i.email, i.role, i.expires_at
+     FROM invites i JOIN organizations o ON o.id = i.organization_id LEFT JOIN teams t ON t.id = i.team_id";
+
+/// Pending: neither accepted, revoked nor expired; `?{now}` binds the current time.
+fn pending(now: u8) -> String {
+    format!("i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?{now}")
+}
+
+/// Returns the invite's id and the token for its link.
+pub async fn create_invite(
+    db: &Db,
+    org_id: i64,
+    team_id: Option<i64>,
+    email: &str,
+    role: &str,
+    created_by: i64,
+) -> Result<(i64, String)> {
+    let token = random_token();
+    let now = now_ms();
+    let id = sqlx::query_scalar(
+        "INSERT INTO invites (organization_id, team_id, email, role, token_hash, created_by, created_at, expires_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING id",
+    )
+    .bind(org_id)
+    .bind(team_id)
+    .bind(email)
+    .bind(role)
+    .bind(sha256_hex(&token))
+    .bind(created_by)
+    .bind(now)
+    .bind(now + INVITE_TTL.as_millis() as i64)
+    .fetch_one(db)
+    .await?;
+    Ok((id, token))
+}
+
+/// Pending invites of an organization, including those for its teams.
+pub async fn list_invites(db: &Db, org_id: i64, team_id: Option<i64>) -> Result<Vec<Invite>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {INVITE_COLUMNS}
+         WHERE i.organization_id = ?1 AND (?2 IS NULL OR i.team_id = ?2) AND {}
+         ORDER BY i.created_at DESC",
+        pending(3)
+    )))
+    .bind(org_id)
+    .bind(team_id)
+    .bind(now_ms())
+    .fetch_all(db)
+    .await
+}
+
+pub async fn revoke_invite(db: &Db, org_id: i64, id: i64) -> Result<Option<Invite>> {
+    let invite = sqlx::query_as::<_, Invite>(sqlx::AssertSqlSafe(format!(
+        "SELECT {INVITE_COLUMNS} WHERE i.id = ?1 AND i.organization_id = ?2 AND {}",
+        pending(3)
+    )))
+    .bind(id)
+    .bind(org_id)
+    .bind(now_ms())
+    .fetch_optional(db)
+    .await?;
+    if invite.is_some() {
+        sqlx::query("UPDATE invites SET revoked_at = ?2 WHERE id = ?1")
+            .bind(id)
+            .bind(now_ms())
+            .execute(db)
+            .await?;
+    }
+    Ok(invite)
+}
+
+/// A pending invite by the token from its link.
+pub async fn invite_by_token(db: &Db, token: &str) -> Result<Option<Invite>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {INVITE_COLUMNS} WHERE i.token_hash = ?1 AND {}",
+        pending(2)
+    )))
+    .bind(sha256_hex(token))
+    .bind(now_ms())
+    .fetch_optional(db)
+    .await
+}
+
+/// Apply every pending invite for the user's email, and return them.
+/// A role is only ever raised by an invite, never lowered.
+pub async fn accept_invites(db: &Db, user: &User) -> Result<Vec<Invite>> {
+    let pending: Vec<Invite> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {INVITE_COLUMNS} WHERE i.email = ?1 AND {} ORDER BY i.id",
+        pending(2)
+    )))
+    .bind(&user.email)
+    .bind(now_ms())
+    .fetch_all(db)
+    .await?;
+    if pending.is_empty() {
+        return Ok(pending);
+    }
+    let rank = |role: &str| match role {
+        "owner" | "maintainer" => 3,
+        "admin" | "editor" => 2,
+        _ => 1,
+    };
+    let mut tx = db.begin().await?;
+    for invite in &pending {
+        match invite.team_id {
+            None => {
+                let current: Option<String> = sqlx::query_scalar(
+                    "SELECT role FROM organization_members WHERE organization_id = ?1 AND user_id = ?2",
+                )
+                .bind(invite.organization_id)
+                .bind(user.id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if current
+                    .as_deref()
+                    .is_none_or(|c| rank(c) < rank(&invite.role))
+                {
+                    sqlx::query(
+                        "INSERT INTO organization_members (organization_id, user_id, role, created_at) VALUES (?1, ?2, ?3, ?4)
+                         ON CONFLICT (organization_id, user_id) DO UPDATE SET role = excluded.role",
+                    )
+                    .bind(invite.organization_id)
+                    .bind(user.id)
+                    .bind(&invite.role)
+                    .bind(now_ms())
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+            Some(team_id) => {
+                ensure_org_member(&mut *tx, invite.organization_id, user.id).await?;
+                let current: Option<String> = sqlx::query_scalar(
+                    "SELECT role FROM team_members WHERE team_id = ?1 AND user_id = ?2",
+                )
+                .bind(team_id)
+                .bind(user.id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if current
+                    .as_deref()
+                    .is_none_or(|c| rank(c) < rank(&invite.role))
+                {
+                    sqlx::query(
+                        "INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?1, ?2, ?3, ?4)
+                         ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role",
+                    )
+                    .bind(team_id)
+                    .bind(user.id)
+                    .bind(&invite.role)
+                    .bind(now_ms())
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+        }
+        sqlx::query("UPDATE invites SET accepted_at = ?2 WHERE id = ?1")
+            .bind(invite.id)
+            .bind(now_ms())
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(pending)
 }

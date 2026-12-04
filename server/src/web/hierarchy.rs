@@ -8,9 +8,12 @@ use maud::{Markup, html};
 use serde::Deserialize;
 
 use super::auth::CurrentUser;
+use super::authz::Here;
+use super::members;
 use super::ui::{self, Crumb, Lang};
 use super::{OrNotFound, WebResult, conflict_message};
 use crate::AppState;
+use crate::access::{Level, Perms};
 use crate::db::{self, Db, Organization, Service, Team};
 
 #[derive(Deserialize)]
@@ -72,61 +75,112 @@ fn create_form(
 pub async fn orgs_page(
     State(s): State<AppState>,
     Extension(CurrentUser(user)): Extension<CurrentUser>,
+    Extension(perms): Extension<Perms>,
 ) -> WebResult<Markup> {
-    let orgs = db::list_orgs(&s.db).await?;
+    let orgs = visible_orgs(&s.db, &perms).await?;
     Ok(ui::page(
         "Organizations",
         Some(&user.email),
         &[Crumb::here("Organizations")],
         html! {
             div.page-head { h1 { "Organizations" } p.muted { "Organizations hold teams, teams own services, services run variations." } }
-            (orgs_section(&orgs, None))
+            (orgs_section(&orgs, &perms, None))
         },
     ))
 }
 
-fn orgs_section(orgs: &[Organization], error: Option<&str>) -> Markup {
+async fn visible_orgs(db: &Db, perms: &Perms) -> WebResult<Vec<Organization>> {
+    Ok(db::list_orgs(db)
+        .await?
+        .into_iter()
+        .filter(|o| perms.can_see_org(o.id))
+        .collect())
+}
+
+/// The user's role, for showing next to an organization or team.
+fn role_tag(role: Option<&str>) -> Markup {
+    html! { @if let Some(r) = role { span.tag.role title="Your role" { (r) } } }
+}
+
+fn org_role_label(perms: &Perms, org_id: i64) -> Option<&str> {
+    perms
+        .org_role(org_id)
+        .or(perms.instance_admin.then_some("instance admin"))
+        .or(perms.can_see_org(org_id).then_some("team member"))
+}
+
+fn orgs_section(orgs: &[Organization], perms: &Perms, error: Option<&str>) -> Markup {
     html! {
         section.card #orgs {
             @if orgs.is_empty() {
-                (ui::empty("No organizations yet. Create the first one below."))
+                @if perms.instance_admin {
+                    (ui::empty("No organizations yet. Create the first one below."))
+                } @else {
+                    (ui::empty("You are not a member of any organization yet. Ask an owner or admin of one to add you."))
+                }
             } @else {
                 table.list {
-                    thead { tr { th { "Name" } th { "Slug" } th.num { "Teams" } th {} } }
+                    thead { tr { th { "Name" } th { "Slug" } th { "Your role" } th.num { "Teams" } th {} } }
                     tbody {
                         @for o in orgs {
                             tr {
                                 td { a href={ "/dash/orgs/" (o.id) } { (o.name) } }
                                 td { code { (o.slug) } }
+                                td { (role_tag(org_role_label(perms, o.id))) }
                                 td.num { (o.child_count) }
-                                td.actions { (delete_button(&format!("/dash/orgs/{}", o.id), &format!("Delete organization “{}” with all its teams, services and data?", o.name))) }
+                                td.actions {
+                                    @if perms.org_level(o.id) >= Some(Level::Owner) {
+                                        (delete_button(&format!("/dash/orgs/{}", o.id), &format!("Delete organization “{}” with all its teams, services and data?", o.name)))
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-            (create_form("/dash/orgs", "Organization name", error, false))
+            @if perms.instance_admin {
+                (create_form("/dash/orgs", "Organization name", error, false))
+            }
         }
     }
 }
 
 pub async fn create_org(
     State(s): State<AppState>,
+    Extension(CurrentUser(user)): Extension<CurrentUser>,
+    Extension(perms): Extension<Perms>,
     Form(form): Form<NameForm>,
 ) -> WebResult<Markup> {
     let error = match form.validate() {
         Err(e) => Some(e.to_owned()),
         Ok((name, slug)) => match db::create_org(&s.db, &name, &slug).await {
-            Ok(_) => None,
+            Ok(id) => {
+                // Whoever creates an organization owns it.
+                db::set_org_member(&s.db, id, user.id, "owner").await?;
+                None
+            }
             Err(e) => Some(conflict_message(e, "organization")?),
         },
     };
-    Ok(orgs_section(&db::list_orgs(&s.db).await?, error.as_deref()))
+    let perms = Perms::load(&s.db, perms.user_id).await?;
+    Ok(orgs_section(
+        &visible_orgs(&s.db, &perms).await?,
+        &perms,
+        error.as_deref(),
+    ))
 }
 
-pub async fn delete_org(State(s): State<AppState>, Path(id): Path<i64>) -> WebResult<Markup> {
+pub async fn delete_org(
+    State(s): State<AppState>,
+    Extension(perms): Extension<Perms>,
+    Path(id): Path<i64>,
+) -> WebResult<Markup> {
     db::delete_org(&s.db, id).await?;
-    Ok(orgs_section(&db::list_orgs(&s.db).await?, None))
+    Ok(orgs_section(
+        &visible_orgs(&s.db, &perms).await?,
+        &perms,
+        None,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -135,10 +189,16 @@ pub async fn delete_org(State(s): State<AppState>, Path(id): Path<i64>) -> WebRe
 pub async fn org_page(
     State(s): State<AppState>,
     Extension(CurrentUser(user)): Extension<CurrentUser>,
+    Extension(perms): Extension<Perms>,
+    Extension(Here(here)): Extension<Here>,
     Path(id): Path<i64>,
 ) -> WebResult<Markup> {
     let org = db::get_org(&s.db, id).await?.or_404()?;
-    let teams = db::list_teams(&s.db, id).await?;
+    let teams: Vec<Team> = db::list_teams(&s.db, id)
+        .await?
+        .into_iter()
+        .filter(|t| perms.can_see_team(org.id, t.id))
+        .collect();
     Ok(ui::page(
         &org.name,
         Some(&user.email),
@@ -147,13 +207,23 @@ pub async fn org_page(
             Crumb::here(&org.name),
         ],
         html! {
-            div.page-head { h1 { (org.name) } p.muted { "Teams in this organization." } }
-            (teams_section(&org, &teams, None))
+            div.page-head {
+                div.title-row { h1 { (org.name) } (role_tag(org_role_label(&perms, org.id))) }
+                p.muted {
+                    @if here >= Level::Admin { "Teams in this organization." }
+                    @else { "The teams of this organization you are a member of." }
+                }
+            }
+            (teams_section(&org, &teams, here, None))
+            (members::org_members_section(&s, &org, here, user.id, &Default::default()).await?)
+            @if here >= Level::Admin {
+                (super::tokens::activity_section(&s.db, db::AuditScope::Organization(org.id), "Membership changes", 20).await?)
+            }
         },
     ))
 }
 
-fn teams_section(org: &Organization, teams: &[Team], error: Option<&str>) -> Markup {
+fn teams_section(org: &Organization, teams: &[Team], here: Level, error: Option<&str>) -> Markup {
     html! {
         section.card #teams {
             h2 { "Teams" }
@@ -168,19 +238,26 @@ fn teams_section(org: &Organization, teams: &[Team], error: Option<&str>) -> Mar
                                 td { a href={ "/dash/teams/" (t.id) } { (t.name) } }
                                 td { code { (t.slug) } }
                                 td.num { (t.child_count) }
-                                td.actions { (delete_button(&format!("/dash/orgs/{}/teams/{}", org.id, t.id), &format!("Delete team “{}” with all its services and data?", t.name))) }
+                                td.actions {
+                                    @if here >= Level::Admin {
+                                        (delete_button(&format!("/dash/orgs/{}/teams/{}", org.id, t.id), &format!("Delete team “{}” with all its services and data?", t.name)))
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-            (create_form(&format!("/dash/orgs/{}/teams", org.id), "Team name", error, false))
+            @if here >= Level::Admin {
+                (create_form(&format!("/dash/orgs/{}/teams", org.id), "Team name", error, false))
+            }
         }
     }
 }
 
 pub async fn create_team(
     State(s): State<AppState>,
+    Extension(Here(here)): Extension<Here>,
     Path(id): Path<i64>,
     Form(form): Form<NameForm>,
 ) -> WebResult<Markup> {
@@ -195,17 +272,24 @@ pub async fn create_team(
     Ok(teams_section(
         &org,
         &db::list_teams(&s.db, id).await?,
+        here,
         error.as_deref(),
     ))
 }
 
 pub async fn delete_team(
     State(s): State<AppState>,
+    Extension(Here(here)): Extension<Here>,
     Path((id, team_id)): Path<(i64, i64)>,
 ) -> WebResult<Markup> {
     let org = db::get_org(&s.db, id).await?.or_404()?;
     db::delete_team(&s.db, id, team_id).await?;
-    Ok(teams_section(&org, &db::list_teams(&s.db, id).await?, None))
+    Ok(teams_section(
+        &org,
+        &db::list_teams(&s.db, id).await?,
+        here,
+        None,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -234,9 +318,11 @@ pub async fn service_crumbs(db: &Db, service: &Service) -> WebResult<Vec<Crumb>>
 pub async fn team_page(
     State(s): State<AppState>,
     Extension(CurrentUser(user)): Extension<CurrentUser>,
+    Extension(Here(here)): Extension<Here>,
     Path(id): Path<i64>,
 ) -> WebResult<Markup> {
     let team = db::get_team(&s.db, id).await?.or_404()?;
+    let org = db::get_org(&s.db, team.organization_id).await?.or_404()?;
     let services = db::list_services(&s.db, id).await?;
     let mut crumbs = team_crumbs(&s.db, &team).await?;
     crumbs.push(Crumb::here(&team.name));
@@ -245,13 +331,17 @@ pub async fn team_page(
         Some(&user.email),
         &crumbs,
         html! {
-            div.page-head { h1 { (team.name) } p.muted { "Services are the apps that ask Variant which variant to show. Each has its own API keys." } }
-            (services_section(&team, &services, None))
+            div.page-head {
+                div.title-row { h1 { (team.name) } (role_tag(Some(here.role_name()))) }
+                p.muted { "Services are the apps that ask Variant which variant to show. Each has its own API keys." }
+            }
+            (services_section(&team, &services, here, None))
+            (members::team_members_section(&s, &org, &team, here, user.id, &Default::default()).await?)
         },
     ))
 }
 
-fn services_section(team: &Team, services: &[Service], error: Option<&str>) -> Markup {
+fn services_section(team: &Team, services: &[Service], here: Level, error: Option<&str>) -> Markup {
     html! {
         section.card #services {
             h2 { "Services" }
@@ -267,19 +357,26 @@ fn services_section(team: &Team, services: &[Service], error: Option<&str>) -> M
                                 td { code { (svc.slug) } }
                                 td.muted { (svc.description) }
                                 td.num { (svc.child_count) }
-                                td.actions { (delete_button(&format!("/dash/teams/{}/services/{}", team.id, svc.id), &format!("Delete service “{}” with all variations, keys and data?", svc.name))) }
+                                td.actions {
+                                    @if here >= Level::Maintain {
+                                        (delete_button(&format!("/dash/teams/{}/services/{}", team.id, svc.id), &format!("Delete service “{}” with all variations, keys and data?", svc.name)))
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-            (create_form(&format!("/dash/teams/{}/services", team.id), "Service name", error, true))
+            @if here >= Level::Maintain {
+                (create_form(&format!("/dash/teams/{}/services", team.id), "Service name", error, true))
+            }
         }
     }
 }
 
 pub async fn create_service(
     State(s): State<AppState>,
+    Extension(Here(here)): Extension<Here>,
     Path(id): Path<i64>,
     Form(form): Form<NameForm>,
 ) -> WebResult<Markup> {
@@ -296,12 +393,14 @@ pub async fn create_service(
     Ok(services_section(
         &team,
         &db::list_services(&s.db, id).await?,
+        here,
         error.as_deref(),
     ))
 }
 
 pub async fn delete_service(
     State(s): State<AppState>,
+    Extension(Here(here)): Extension<Here>,
     Path((id, service_id)): Path<(i64, i64)>,
 ) -> WebResult<Markup> {
     let team = db::get_team(&s.db, id).await?.or_404()?;
@@ -309,6 +408,7 @@ pub async fn delete_service(
     Ok(services_section(
         &team,
         &db::list_services(&s.db, id).await?,
+        here,
         None,
     ))
 }
@@ -319,6 +419,7 @@ pub async fn delete_service(
 pub async fn service_page(
     State(s): State<AppState>,
     Extension(CurrentUser(user)): Extension<CurrentUser>,
+    Extension(Here(here)): Extension<Here>,
     Path(id): Path<i64>,
 ) -> WebResult<Markup> {
     let service = db::get_service(&s.db, id).await?.or_404()?;
@@ -334,18 +435,23 @@ pub async fn service_page(
                 h1 { (service.name) }
                 @if !service.description.is_empty() { p.muted { (service.description) } }
             }
-            (variations_section(&s.db, &service, None).await?)
+            (variations_section(&s.db, &service, here, None).await?)
             div.grid2 {
-                (params_section(&s.db, &service, None).await?)
-                (keys_section(&s.db, &service, None, None).await?)
+                (params_section(&s.db, &service, here, None).await?)
+                (keys_section(&s.db, &service, here, None, None).await?)
             }
             (quickstart(&s.public_url))
-            (super::tokens::activity_section(&s.db, Some(service.id), None, "Agent activity", 20).await?)
+            (super::tokens::activity_section(&s.db, db::AuditScope::Service(service.id), "Agent activity", 20).await?)
         },
     ))
 }
 
-async fn variations_section(db: &Db, service: &Service, error: Option<&str>) -> WebResult<Markup> {
+async fn variations_section(
+    db: &Db,
+    service: &Service,
+    here: Level,
+    error: Option<&str>,
+) -> WebResult<Markup> {
     let variations = db::list_variation_summaries(db, service.id).await?;
     Ok(html! {
         section.card #variations {
@@ -369,13 +475,15 @@ async fn variations_section(db: &Db, service: &Service, error: Option<&str>) -> 
                     }
                 }
             }
-            form.create hx-post={ "/dash/services/" (service.id) "/variations" } hx-target="closest section" hx-swap="outerHTML" {
-                (ui::error_box(error))
-                div.row {
-                    input name="name" placeholder="Variation name, e.g. Hero headline" required maxlength="100";
-                    input name="slug" placeholder="key (optional)" pattern="[a-z0-9][a-z0-9_\\-]*";
-                    input.grow name="description" placeholder="Hypothesis (optional)";
-                    button.primary type="submit" { "Create variation" }
+            @if here >= Level::Edit {
+                form.create hx-post={ "/dash/services/" (service.id) "/variations" } hx-target="closest section" hx-swap="outerHTML" {
+                    (ui::error_box(error))
+                    div.row {
+                        input name="name" placeholder="Variation name, e.g. Hero headline" required maxlength="100";
+                        input name="slug" placeholder="key (optional)" pattern="[a-z0-9][a-z0-9_\\-]*";
+                        input.grow name="description" placeholder="Hypothesis (optional)";
+                        button.primary type="submit" { "Create variation" }
+                    }
                 }
             }
         }
@@ -384,6 +492,7 @@ async fn variations_section(db: &Db, service: &Service, error: Option<&str>) -> 
 
 pub async fn create_variation(
     State(s): State<AppState>,
+    Extension(Here(here)): Extension<Here>,
     Path(id): Path<i64>,
     Form(form): Form<NameForm>,
 ) -> WebResult<Response> {
@@ -401,7 +510,7 @@ pub async fn create_variation(
             }
         }
     };
-    Ok(variations_section(&s.db, &service, Some(&error))
+    Ok(variations_section(&s.db, &service, here, Some(&error))
         .await?
         .into_response())
 }
@@ -409,7 +518,12 @@ pub async fn create_variation(
 // ---------------------------------------------------------------------------
 // Context parameters
 
-async fn params_section(db: &Db, service: &Service, error: Option<&str>) -> WebResult<Markup> {
+async fn params_section(
+    db: &Db,
+    service: &Service,
+    here: Level,
+    error: Option<&str>,
+) -> WebResult<Markup> {
     let params = db::list_context_params(db, service.id).await?;
     Ok(html! {
         section.card #params {
@@ -429,19 +543,25 @@ async fn params_section(db: &Db, service: &Service, error: Option<&str>) -> WebR
                                 td { code { (p.key) } }
                                 td { (p.kind) }
                                 td.muted { (p.description) }
-                                td.actions { (delete_button(&format!("/dash/services/{}/params/{}", service.id, p.id), &format!("Remove parameter “{}”?", p.key))) }
+                                td.actions {
+                                    @if here >= Level::Maintain {
+                                        (delete_button(&format!("/dash/services/{}/params/{}", service.id, p.id), &format!("Remove parameter “{}”?", p.key)))
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-            form.create hx-post={ "/dash/services/" (service.id) "/params" } hx-target="closest section" hx-swap="outerHTML" {
-                (ui::error_box(error))
-                div.row {
-                    input name="key" placeholder="key, e.g. country" required maxlength="64";
-                    select name="kind" { option value="string" { "string" } option value="number" { "number" } option value="boolean" { "boolean" } }
-                    input.grow name="description" placeholder="Description (optional)";
-                    button.primary type="submit" { "Add" }
+            @if here >= Level::Maintain {
+                form.create hx-post={ "/dash/services/" (service.id) "/params" } hx-target="closest section" hx-swap="outerHTML" {
+                    (ui::error_box(error))
+                    div.row {
+                        input name="key" placeholder="key, e.g. country" required maxlength="64";
+                        select name="kind" { option value="string" { "string" } option value="number" { "number" } option value="boolean" { "boolean" } }
+                        input.grow name="description" placeholder="Description (optional)";
+                        button.primary type="submit" { "Add" }
+                    }
                 }
             }
         }
@@ -458,6 +578,7 @@ pub struct ParamForm {
 
 pub async fn create_param(
     State(s): State<AppState>,
+    Extension(Here(here)): Extension<Here>,
     Path(id): Path<i64>,
     Form(form): Form<ParamForm>,
 ) -> WebResult<Markup> {
@@ -473,16 +594,17 @@ pub async fn create_param(
             Err(e) => Some(conflict_message(e, "parameter")?),
         }
     };
-    params_section(&s.db, &service, error.as_deref()).await
+    params_section(&s.db, &service, here, error.as_deref()).await
 }
 
 pub async fn delete_param(
     State(s): State<AppState>,
+    Extension(Here(here)): Extension<Here>,
     Path((id, param_id)): Path<(i64, i64)>,
 ) -> WebResult<Markup> {
     let service = db::get_service(&s.db, id).await?.or_404()?;
     db::delete_context_param(&s.db, id, param_id).await?;
-    params_section(&s.db, &service, None).await
+    params_section(&s.db, &service, here, None).await
 }
 
 // ---------------------------------------------------------------------------
@@ -491,6 +613,7 @@ pub async fn delete_param(
 async fn keys_section(
     db: &Db,
     service: &Service,
+    here: Level,
     error: Option<&str>,
     new_key: Option<&str>,
 ) -> WebResult<Markup> {
@@ -519,7 +642,7 @@ async fn keys_section(
                                 td.actions {
                                     @if k.revoked_at.is_some() {
                                         span.muted.small { "revoked" }
-                                    } @else {
+                                    } @else if here >= Level::Maintain {
                                         button.link.danger hx-delete={ "/dash/services/" (service.id) "/keys/" (k.id) }
                                             hx-confirm={ "Revoke key “" (k.name) "”? Apps using it stop working immediately." }
                                             hx-target="closest section" hx-swap="outerHTML" { "Revoke" }
@@ -530,11 +653,13 @@ async fn keys_section(
                     }
                 }
             }
-            form.create hx-post={ "/dash/services/" (service.id) "/keys" } hx-target="closest section" hx-swap="outerHTML" {
-                (ui::error_box(error))
-                div.row {
-                    input.grow name="name" placeholder="Key name, e.g. production web" required maxlength="100";
-                    button.primary type="submit" { "Create key" }
+            @if here >= Level::Maintain {
+                form.create hx-post={ "/dash/services/" (service.id) "/keys" } hx-target="closest section" hx-swap="outerHTML" {
+                    (ui::error_box(error))
+                    div.row {
+                        input.grow name="name" placeholder="Key name, e.g. production web" required maxlength="100";
+                        button.primary type="submit" { "Create key" }
+                    }
                 }
             }
         }
@@ -548,25 +673,27 @@ pub struct KeyForm {
 
 pub async fn create_key(
     State(s): State<AppState>,
+    Extension(Here(here)): Extension<Here>,
     Path(id): Path<i64>,
     Form(form): Form<KeyForm>,
 ) -> WebResult<Markup> {
     let service = db::get_service(&s.db, id).await?.or_404()?;
     let name = form.name.trim();
     if name.is_empty() {
-        return keys_section(&s.db, &service, Some("Give the key a name."), None).await;
+        return keys_section(&s.db, &service, here, Some("Give the key a name."), None).await;
     }
     let key = db::create_api_key(&s.db, id, name, None).await?;
-    keys_section(&s.db, &service, None, Some(&key)).await
+    keys_section(&s.db, &service, here, None, Some(&key)).await
 }
 
 pub async fn revoke_key(
     State(s): State<AppState>,
+    Extension(Here(here)): Extension<Here>,
     Path((id, key_id)): Path<(i64, i64)>,
 ) -> WebResult<Markup> {
     let service = db::get_service(&s.db, id).await?.or_404()?;
     db::revoke_api_key(&s.db, id, key_id).await?;
-    keys_section(&s.db, &service, None, None).await
+    keys_section(&s.db, &service, here, None, None).await
 }
 
 fn quickstart(public_url: &str) -> Markup {

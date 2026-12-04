@@ -68,6 +68,10 @@ enum Command {
         email: String,
         #[arg(long, env = "VARIANT_PASSWORD", hide_env_values = true)]
         password: String,
+        /// Make the user an instance admin: creates organizations and can
+        /// manage all of them. The first user always is one.
+        #[arg(long)]
+        admin: bool,
     },
     /// Create a demo organization, team, service and variations for the reference app.
     SeedDemo {
@@ -153,13 +157,32 @@ async fn main() -> anyhow::Result<()> {
                 .with_graceful_shutdown(shutdown())
                 .await?;
         }
-        Command::CreateUser { email, password } => {
+        Command::CreateUser {
+            email,
+            password,
+            admin,
+        } => {
             anyhow::ensure!(
                 password.len() >= 8,
                 "password must be at least 8 characters"
             );
-            db::upsert_user(&pool, email.trim(), &web::auth::hash_password(&password)?).await?;
-            println!("User {email} saved.");
+            let email = email.trim();
+            db::upsert_user(&pool, email, &web::auth::hash_password(&password)?).await?;
+            if admin {
+                db::set_user_admin(&pool, email, true).await?;
+            }
+            let invited = match db::find_user_by_email(&pool, email).await? {
+                Some(user) => db::accept_invites(&pool, &user).await?.len(),
+                None => 0,
+            };
+            println!(
+                "User {email} saved{}{}.",
+                if admin { " as instance admin" } else { "" },
+                match invited {
+                    0 => String::new(),
+                    n => format!("; {n} pending invite(s) applied"),
+                }
+            );
         }
         Command::SeedDemo { api_key } => {
             let out = seed::seed_demo(&pool, api_key.as_deref()).await?;

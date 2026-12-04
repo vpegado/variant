@@ -15,7 +15,9 @@ use crate::db::{self, Db};
 pub async fn page(
     State(s): State<AppState>,
     Extension(CurrentUser(user)): Extension<CurrentUser>,
+    Extension(perms): Extension<crate::access::Perms>,
 ) -> WebResult<Markup> {
+    let recent = crate::manage::visible_audit(&s.db, &perms, 30).await?;
     Ok(ui::page(
         "Access tokens",
         Some(&user.email),
@@ -25,11 +27,12 @@ pub async fn page(
                 h1 { "Access tokens" }
                 p.muted {
                     "Tokens let agents (over MCP) and scripts (over the REST management API) create services and variations and read results, as you. "
-                    "They are not API keys for apps: those belong to a service."
+                    "They are not API keys for apps: those belong to a service. "
+                    "A token can never do more than you can: it is limited by your roles as well as its scopes."
                 }
             }
             (tokens_section(&s, user.id, None, None).await?)
-            (activity_section(&s.db, None, None, "Recent activity", 30).await?)
+            (activity_list(&recent, false, "Recent activity"))
         },
     ))
 }
@@ -150,28 +153,33 @@ pub async fn revoke(
     tokens_section(&s, user.id, None, None).await
 }
 
-/// Changes made with access tokens. Renders nothing for a service or variation without any.
+/// Audited changes of one service, variation or organization. Renders
+/// nothing when there are none.
 pub async fn activity_section(
     db: &Db,
-    service_id: Option<i64>,
-    variation_id: Option<i64>,
+    scope: db::AuditScope<'_>,
     title: &str,
     limit: i64,
 ) -> WebResult<Markup> {
-    let entries = db::list_audit(db, service_id, variation_id, limit).await?;
-    let scoped = service_id.is_some() || variation_id.is_some();
+    let entries = db::list_audit(db, scope, limit).await?;
+    Ok(activity_list(&entries, true, title))
+}
+
+/// Audited changes: by agents and scripts with access tokens, and membership
+/// changes made in the dashboard. A scoped list without entries renders nothing.
+pub fn activity_list(entries: &[db::AuditEntry], scoped: bool, title: &str) -> Markup {
     if entries.is_empty() && scoped {
-        return Ok(html! {});
+        return html! {};
     }
-    Ok(html! {
+    html! {
         section.card #activity {
             h2 { (title) }
-            p.muted.small { "Changes made by agents and scripts with access tokens." }
+            p.muted.small { "Changes made by agents and scripts with access tokens, and membership changes." }
             @if entries.is_empty() {
                 (ui::empty("Nothing yet."))
             } @else {
                 ul.activity {
-                    @for e in &entries {
+                    @for e in entries {
                         li {
                             span.muted.small.when { (ui::fmt_time(e.at)) }
                             span.what { (e.summary) }
@@ -184,5 +192,5 @@ pub async fn activity_section(
                 }
             }
         }
-    })
+    }
 }

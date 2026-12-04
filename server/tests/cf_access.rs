@@ -337,3 +337,55 @@ async fn changes_still_need_the_dashboard() {
     let (status, _, _) = send(&h, req).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn access_users_start_without_rights_and_join_by_invite() {
+    // Password sign-in off: Access is the only way in, and invites have no password link.
+    let h = harness(Options {
+        create_users: true,
+        password_login: false,
+        ..DEFAULTS
+    })
+    .await;
+    // A new Access user has no memberships: an empty start page that says so.
+    let newcomer = token(&h, "newcomer@example.com", |_| {});
+    let (status, _, page) = send(&h, with_token("GET", "/dash", &newcomer)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        page.contains("not a member of any organization") && !page.contains("Acme Inc"),
+        "{page}"
+    );
+    let user = db::find_user_by_email(&h.db, "newcomer@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    let m = db::memberships(&h.db, user.id).await.unwrap();
+    assert!(!m.is_admin && m.orgs.is_empty() && m.teams.is_empty());
+
+    // The instance admin (the first user) invites someone who has never signed in.
+    let org = db::list_orgs(&h.db).await.unwrap()[0].id;
+    let admin = token(&h, USER, |_| {});
+    let req = Request::post(format!("/dash/orgs/{org}/members"))
+        .header("cf-access-jwt-assertion", &admin)
+        .header("hx-request", "true")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("email=invited%40example.com&role=admin"))
+        .unwrap();
+    let (status, _, body) = send(&h, req).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!body.contains("/dash/invite/"), "no password link: {body}");
+    assert!(body.contains("Access policy must also let"), "{body}");
+
+    // Their first visit through Access creates their user and applies the invite.
+    let invited = token(&h, "invited@example.com", |_| {});
+    let (_, _, page) = send(&h, with_token("GET", "/dash", &invited)).await;
+    assert!(page.contains("Acme Inc"), "{page}");
+    let user = db::find_user_by_email(&h.db, "invited@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        db::org_role(&h.db, org, user.id).await.unwrap().as_deref(),
+        Some("admin")
+    );
+}

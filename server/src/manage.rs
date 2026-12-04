@@ -14,6 +14,7 @@ use std::fmt;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::access::{Denied, Level, Perms};
 use crate::codegen::{self, TypeInput};
 use crate::db::{self, Db, ServicePath, Variant, Variation};
 use crate::engine::{self, Condition, Status};
@@ -49,21 +50,24 @@ impl Scope {
     }
 }
 
-/// Who is calling: the access token's user, name and scopes.
+/// Who is calling: the access token's user, name and scopes, and the user's roles.
+/// A token can do what both its scopes and its user's roles allow.
 #[derive(Debug, Clone)]
 pub struct Actor {
     pub user_id: i64,
     pub token_name: String,
     pub scopes: Vec<Scope>,
+    pub perms: Perms,
 }
 
 impl Actor {
-    pub fn from_token(token: &db::AccessToken) -> Self {
-        Self {
+    pub async fn load(db: &Db, token: &db::AccessToken) -> db::Result<Self> {
+        Ok(Self {
             user_id: token.user_id,
             token_name: token.name.clone(),
             scopes: token.scopes.split(',').filter_map(Scope::parse).collect(),
-        }
+            perms: Perms::load(db, token.user_id).await?,
+        })
     }
 
     pub fn require(&self, scope: Scope) -> Result<(), ManageError> {
@@ -131,6 +135,28 @@ fn conflict_on_duplicate(e: sqlx::Error, msg: String) -> ManageError {
 
 const LOCKED: &str = "is running, so its payload fields and variant payloads are locked (results must never mix two versions of a variant); names, weights, details and targeting can still change. Pause it first with set_variation_status, after checking with the user";
 
+/// The audit entries a user may see: of the services they see, and of the
+/// organizations they see (membership changes, new teams). Everything for
+/// instance admins.
+pub async fn visible_audit(db: &Db, perms: &Perms, limit: i64) -> db::Result<Vec<db::AuditEntry>> {
+    if perms.instance_admin {
+        return db::list_audit(db, db::AuditScope::Visible(None), limit).await;
+    }
+    let services: Vec<i64> = db::all_services(db)
+        .await?
+        .into_iter()
+        .filter(|s| perms.can_see_team(s.org_id, s.team_id))
+        .map(|s| s.id)
+        .collect();
+    let orgs: Vec<i64> = db::list_orgs(db)
+        .await?
+        .into_iter()
+        .filter(|o| perms.can_see_org(o.id))
+        .map(|o| o.id)
+        .collect();
+    db::list_audit(db, db::AuditScope::Visible(Some((&services, &orgs))), limit).await
+}
+
 // ---------------------------------------------------------------------------
 // Inputs
 
@@ -192,6 +218,18 @@ impl Manager<'_> {
         service_id: Option<i64>,
         variation_id: Option<i64>,
     ) -> ManageResult<()> {
+        self.audit_in(action, summary, None, service_id, variation_id)
+            .await
+    }
+
+    async fn audit_in(
+        &self,
+        action: &str,
+        summary: &str,
+        organization_id: Option<i64>,
+        service_id: Option<i64>,
+        variation_id: Option<i64>,
+    ) -> ManageResult<()> {
         db::audit(
             self.db,
             db::NewAudit {
@@ -199,6 +237,7 @@ impl Manager<'_> {
                 token_name: &self.actor.token_name,
                 action,
                 summary,
+                organization_id,
                 service_id,
                 variation_id,
             },
@@ -207,15 +246,36 @@ impl Manager<'_> {
         Ok(())
     }
 
+    // -- Roles --------------------------------------------------------------
+
+    fn denied(d: Denied, what: &str) -> ManageError {
+        match d {
+            Denied::Hidden => ManageError::NotFound(d.message(what)),
+            _ => ManageError::Forbidden(d.message(what)),
+        }
+    }
+
+    fn need_team(&self, s: &ServicePath, need: Level) -> ManageResult<()> {
+        self.actor
+            .perms
+            .require_team(s.org_id, s.team_id, need)
+            .map(drop)
+            .map_err(|d| Self::denied(d, &format!("team {}/{}", s.org_slug, s.team_slug)))
+    }
+
     // -- Lookups ------------------------------------------------------------
 
     /// A service by id or by path (`org/team/service`).
     pub async fn find_service(&self, reference: &str) -> ManageResult<ServicePath> {
         let reference = reference.trim().trim_matches('/');
-        let all = db::all_services(self.db).await?;
+        let perms = &self.actor.perms;
+        let mut visible = db::all_services(self.db)
+            .await?
+            .into_iter()
+            .filter(|s| perms.can_see_team(s.org_id, s.team_id));
         let found = match reference.parse::<i64>() {
-            Ok(id) => all.into_iter().find(|s| s.id == id),
-            Err(_) => all.into_iter().find(|s| s.path() == reference),
+            Ok(id) => visible.find(|s| s.id == id),
+            Err(_) => visible.find(|s| s.path() == reference),
         };
         found.ok_or_else(|| {
             ManageError::NotFound(format!(
@@ -229,6 +289,7 @@ impl Manager<'_> {
         let orgs = db::list_orgs(self.db).await?;
         let id = reference.parse::<i64>().ok();
         orgs.into_iter()
+            .filter(|o| self.actor.perms.can_see_org(o.id))
             .find(|o| Some(o.id) == id || o.slug == reference)
             .ok_or_else(|| {
                 ManageError::NotFound(format!(
@@ -250,6 +311,9 @@ impl Manager<'_> {
             let org = db::get_org(self.db, team.organization_id)
                 .await?
                 .ok_or_else(not_found)?;
+            if !self.actor.perms.can_see_team(org.id, team.id) {
+                return Err(not_found());
+            }
             return Ok((org, team));
         }
         let (org_slug, team_slug) = reference.split_once('/').ok_or_else(not_found)?;
@@ -258,6 +322,7 @@ impl Manager<'_> {
             .await?
             .into_iter()
             .find(|t| t.slug == team_slug)
+            .filter(|t| self.actor.perms.can_see_team(org.id, t.id))
             .ok_or_else(not_found)?;
         Ok((org, team))
     }
@@ -279,9 +344,16 @@ impl Manager<'_> {
     pub async fn list_services(&self) -> ManageResult<Value> {
         self.actor.require(Scope::Read)?;
         let mut orgs = Vec::new();
+        let perms = &self.actor.perms;
         for org in db::list_orgs(self.db).await? {
+            if !perms.can_see_org(org.id) {
+                continue;
+            }
             let mut teams = Vec::new();
             for team in db::list_teams(self.db, org.id).await? {
+                if !perms.can_see_team(org.id, team.id) {
+                    continue;
+                }
                 let mut services = Vec::new();
                 for s in db::list_services(self.db, team.id).await? {
                     let variations: Vec<Value> = db::list_variation_summaries(self.db, s.id)
@@ -299,10 +371,16 @@ impl Manager<'_> {
                 }
                 teams.push(json!({
                     "id": team.id, "path": format!("{}/{}", org.slug, team.slug),
-                    "name": team.name, "services": services,
+                    "name": team.name,
+                    "yourRole": perms.team_level(org.id, team.id).map(Level::role_name),
+                    "services": services,
                 }));
             }
-            orgs.push(json!({ "id": org.id, "slug": org.slug, "name": org.name, "teams": teams }));
+            orgs.push(json!({
+                "id": org.id, "slug": org.slug, "name": org.name,
+                "yourRole": perms.org_role(org.id).or(perms.instance_admin.then_some("instance admin")),
+                "teams": teams,
+            }));
         }
         Ok(json!({ "organizations": orgs }))
     }
@@ -482,12 +560,15 @@ impl Manager<'_> {
     /// Recent changes made with access tokens, newest first.
     pub async fn activity(&self, service: Option<&str>, limit: i64) -> ManageResult<Value> {
         self.actor.require(Scope::Read)?;
-        let service_id = match service {
-            Some(r) => Some(self.find_service(r).await?.id),
-            None => None,
+        let limit = limit.clamp(1, 200);
+        let entries = match service {
+            Some(r) => {
+                let id = self.find_service(r).await?.id;
+                db::list_audit(self.db, db::AuditScope::Service(id), limit).await?
+            }
+            None => visible_audit(self.db, &self.actor.perms, limit).await?,
         };
-        let entries: Vec<Value> = db::list_audit(self.db, service_id, None, limit.clamp(1, 200))
-            .await?
+        let entries: Vec<Value> = entries
             .into_iter()
             .map(|e| {
                 json!({
@@ -503,6 +584,10 @@ impl Manager<'_> {
 
     pub async fn create_organization(&self, name: &str, slug: Option<&str>) -> ManageResult<Value> {
         self.actor.require(Scope::Write)?;
+        self.actor
+            .perms
+            .require_instance_admin()
+            .map_err(|d| Self::denied(d, "this server"))?;
         let (name, slug) = name_and_slug(name, slug)?;
         let id = db::create_org(self.db, &name, &slug).await.map_err(|e| {
             conflict_on_duplicate(
@@ -510,9 +595,12 @@ impl Manager<'_> {
                 format!("an organization with slug “{slug}” already exists"),
             )
         })?;
-        self.audit(
+        // Whoever creates an organization owns it.
+        db::set_org_member(self.db, id, self.actor.user_id, "owner").await?;
+        self.audit_in(
             "organization.create",
             &format!("Created organization {slug}"),
+            Some(id),
             None,
             None,
         )
@@ -530,6 +618,10 @@ impl Manager<'_> {
     ) -> ManageResult<Value> {
         self.actor.require(Scope::Write)?;
         let org = self.find_org(organization).await?;
+        self.actor
+            .perms
+            .require_org(org.id, Level::Admin)
+            .map_err(|d| Self::denied(d, &format!("organization {}", org.slug)))?;
         let (name, slug) = name_and_slug(name, slug)?;
         let id = db::create_team(self.db, org.id, &name, &slug)
             .await
@@ -537,8 +629,14 @@ impl Manager<'_> {
                 conflict_on_duplicate(e, format!("{} already has a team “{slug}”", org.slug))
             })?;
         let path = format!("{}/{slug}", org.slug);
-        self.audit("team.create", &format!("Created team {path}"), None, None)
-            .await?;
+        self.audit_in(
+            "team.create",
+            &format!("Created team {path}"),
+            Some(org.id),
+            None,
+            None,
+        )
+        .await?;
         Ok(
             json!({ "id": id, "path": path, "name": name, "dashboardUrl": self.url(&format!("/teams/{id}")) }),
         )
@@ -555,6 +653,10 @@ impl Manager<'_> {
     ) -> ManageResult<Value> {
         self.actor.require(Scope::Write)?;
         let (org, team) = self.find_team(team).await?;
+        self.actor
+            .perms
+            .require_team(org.id, team.id, Level::Maintain)
+            .map_err(|d| Self::denied(d, &format!("team {}/{}", org.slug, team.slug)))?;
         let (name, slug) = name_and_slug(name, slug)?;
         let description = description.unwrap_or_default().trim();
         check_len("description", description, 500)?;
@@ -597,6 +699,7 @@ impl Manager<'_> {
     ) -> ManageResult<Value> {
         self.actor.require(Scope::Write)?;
         let s = self.find_service(service).await?;
+        self.need_team(&s, Level::Maintain)?;
         let key = key.trim();
         if !db::valid_attribute(key) || key == engine::UNIT_ID_ATTRIBUTE {
             return invalid(
@@ -629,6 +732,7 @@ impl Manager<'_> {
     pub async fn create_api_key(&self, service: &str, name: Option<&str>) -> ManageResult<Value> {
         self.actor.require(Scope::Write)?;
         let s = self.find_service(service).await?;
+        self.need_team(&s, Level::Maintain)?;
         let name = name
             .map(str::trim)
             .filter(|n| !n.is_empty())
@@ -669,6 +773,10 @@ impl Manager<'_> {
             );
         }
         let existing = db::find_variation_by_key(self.db, s.id, key).await?;
+        self.need_team(
+            &s,
+            Level::to_edit(existing.as_ref().map_or("draft", |v| v.status.as_str())),
+        )?;
         let running = existing
             .as_ref()
             .is_some_and(|v| v.status() == Status::Running);
@@ -1011,6 +1119,7 @@ impl Manager<'_> {
     ) -> ManageResult<Value> {
         self.actor.require(Scope::Launch)?;
         let s = self.find_service(service).await?;
+        self.need_team(&s, Level::Maintain)?;
         let v = self.find_variation(&s, key).await?;
         let Some(target) = Status::parse(status) else {
             return invalid(
@@ -1397,6 +1506,7 @@ mod tests {
             user_id: 1,
             token_name: "agent".into(),
             scopes: vec![Scope::Read, Scope::Write],
+            perms: Perms::without_roles(1),
         };
         assert!(actor.require(Scope::Write).is_ok());
         let err = actor.require(Scope::Launch).unwrap_err().to_string();

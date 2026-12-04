@@ -1,5 +1,6 @@
 //! Variant: a self-hosted A/B testing service.
 
+pub mod access;
 pub mod api;
 pub mod codegen;
 pub mod db;

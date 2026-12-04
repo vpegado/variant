@@ -31,6 +31,9 @@ A variation is one A/B test (experiment): variants (control = the current experi
 whose values the app renders, and optional targeting on context parameters the app sends. \
 Start with list_services. Create tests with upsert_variation: they are created as drafts that serve the control and collect nothing. \
 Ask the user before calling set_variation_status (starting exposes real users; it needs the launch scope). \
+You act as the token's user and can do only what their roles allow: viewers read, editors create and edit draft variations, \
+maintainers also launch experiments, edit ones that have run, and manage services and API keys; organization admins and owners manage teams. \
+list_services shows only what the user can see, with their role (yourRole). When a call is refused for a role, tell the user which role is needed; don't retry. \
 After changing fields or variants, update the app's generated types with generate_types. \
 Read results with get_results and report its verdict; don't declare a winner the verdict does not support.";
 

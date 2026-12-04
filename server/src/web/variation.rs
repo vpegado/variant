@@ -10,11 +10,13 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::auth::CurrentUser;
+use super::authz::Here;
 use super::chart::{self, Series};
 use super::hierarchy::service_crumbs;
 use super::ui::{self, Crumb, Lang};
-use super::{OrNotFound, WebResult, conflict_message};
+use super::{OrNotFound, WebError, WebResult, conflict_message};
 use crate::AppState;
+use crate::access::Level;
 use crate::db::{self, Db, Variation};
 use crate::engine::{self, Condition, Op, Status};
 use crate::schema::{self, Field, FieldType};
@@ -27,12 +29,32 @@ async fn load(db: &Db, id: i64) -> WebResult<Variation> {
     db::get_variation(db, id).await?.or_404()
 }
 
+/// What the signed-in user may do with this variation.
+#[derive(Clone, Copy)]
+struct Can {
+    /// Edit it: editor for drafts, maintainer once it has run.
+    edit: bool,
+    /// Start, pause, complete, reopen and reset it: maintainer.
+    launch: bool,
+}
+
+impl Can {
+    fn new(here: Level, v: &Variation) -> Self {
+        Self {
+            edit: here >= Level::to_edit(&v.status),
+            launch: here >= Level::Maintain,
+        }
+    }
+}
+
 pub async fn page(
     State(s): State<AppState>,
     Extension(CurrentUser(user)): Extension<CurrentUser>,
+    Extension(Here(here)): Extension<Here>,
     Path(id): Path<i64>,
 ) -> WebResult<Markup> {
     let v = load(&s.db, id).await?;
+    let can = Can::new(here, &v);
     let service = db::get_service(&s.db, v.service_id).await?.or_404()?;
     let mut crumbs = service_crumbs(&s.db, &service).await?;
     crumbs.push(Crumb::here(&v.name));
@@ -41,15 +63,24 @@ pub async fn page(
         Some(&user.email),
         &crumbs,
         html! {
-            (head_section(&s.db, &v, None).await?)
-            (stats_section(&s.db, &v, None).await?)
-            (variants_section(&s.db, &v, None).await?)
-            div.grid2 {
-                (targeting_section(&s.db, &v, None).await?)
-                (overrides_section(&s.db, &v, None).await?)
+            (head_section(&s.db, &v, can, None).await?)
+            (stats_section(&s.db, &v, can, None).await?)
+            @if !can.edit {
+                p.notice.small {
+                    @if v.status == "draft" { "You can view this variation. Editing it needs the editor role in its team." }
+                    @else { "You can view this variation. Once an experiment has run, changing it needs the maintainer role in its team." }
+                }
+            }
+            // Disabled for those who may not edit: values stay readable, nothing can be changed.
+            fieldset.plain disabled[!can.edit] {
+                (variants_section(&s.db, &v, None).await?)
+                div.grid2 {
+                    (targeting_section(&s.db, &v, None).await?)
+                    (overrides_section(&s.db, &v, None).await?)
+                }
             }
             (integration(&v, &s.public_url))
-            (super::tokens::activity_section(&s.db, None, Some(v.id), "Agent activity", 20).await?)
+            (super::tokens::activity_section(&s.db, db::AuditScope::Variation(v.id), "Agent activity", 20).await?)
         },
     ))
 }
@@ -57,7 +88,7 @@ pub async fn page(
 // ---------------------------------------------------------------------------
 // Header: details and status
 
-async fn head_section(db: &Db, v: &Variation, error: Option<&str>) -> WebResult<Markup> {
+async fn head_section(db: &Db, v: &Variation, can: Can, error: Option<&str>) -> WebResult<Markup> {
     let variants = db::list_variants(db, v.id).await?;
     let status = v.status();
     let winner = v
@@ -82,8 +113,9 @@ async fn head_section(db: &Db, v: &Variation, error: Option<&str>) -> WebResult<
                 }
             }
             (ui::error_box(error))
+            @if can.edit || can.launch {
             form.status-controls hx-post={ "/dash/variations/" (v.id) "/status" } hx-target="#variation-head" hx-swap="outerHTML" {
-                @match status {
+                @if can.launch { @match status {
                     Status::Draft => { button.primary name="status" value="running" { "Start experiment" } }
                     Status::Running => {
                         button name="status" value="paused" { "Pause" }
@@ -94,7 +126,8 @@ async fn head_section(db: &Db, v: &Variation, error: Option<&str>) -> WebResult<
                         (complete_controls(&variants))
                     }
                     Status::Completed => { button name="status" value="running" { "Reopen" } }
-                }
+                } }
+                @if can.edit {
                 details.inline-edit {
                     summary { "Edit details" }
                     div.stack {
@@ -106,6 +139,8 @@ async fn head_section(db: &Db, v: &Variation, error: Option<&str>) -> WebResult<
                 }
                 button.link.danger type="button" hx-delete={ "/dash/variations/" (v.id) }
                     hx-confirm={ "Delete variation “" (v.name) "” and all its data? Apps asking for “" (v.key) "” will get no variant." } { "Delete" }
+                }
+            }
             }
         }
     })
@@ -133,10 +168,19 @@ pub struct StatusForm {
 
 pub async fn set_status(
     State(s): State<AppState>,
+    Extension(Here(here)): Extension<Here>,
     Path(id): Path<i64>,
     Form(form): Form<StatusForm>,
 ) -> WebResult<Markup> {
     let v = load(&s.db, id).await?;
+    // The route needs the right to edit; changing the status needs a maintainer.
+    if form.status != "details" && here < Level::Maintain {
+        return Err(WebError::Forbidden(format!(
+            "Starting, pausing, completing and reopening experiments needs the maintainer role in the team, and you are {} {}.",
+            if here == Level::Edit { "an" } else { "a" },
+            here.role_name()
+        )));
+    }
     let variants = db::list_variants(&s.db, id).await?;
     let start_problem = crate::manage::start_problem(&v.schema(), &variants);
     let error: Option<String> = if form.status == "details" {
@@ -179,12 +223,12 @@ pub async fn set_status(
         }
     };
     if error.is_some() {
-        return head_section(&s.db, &v, error.as_deref()).await;
+        return head_section(&s.db, &v, Can::new(here, &v), error.as_deref()).await;
     }
     // The status decides whether payloads are locked: refresh those sections too.
     let v = load(&s.db, id).await?;
     Ok(html! {
-        (head_section(&s.db, &v, None).await?)
+        (head_section(&s.db, &v, Can::new(here, &v), None).await?)
         (oob(variants_section(&s.db, &v, None).await?))
     })
 }
@@ -205,24 +249,30 @@ pub struct StatsQuery {
 
 pub async fn stats(
     State(s): State<AppState>,
+    Extension(Here(here)): Extension<Here>,
     Path(id): Path<i64>,
     Query(q): Query<StatsQuery>,
 ) -> WebResult<Markup> {
     let v = load(&s.db, id).await?;
-    stats_section(&s.db, &v, q.goal.as_deref().filter(|g| !g.is_empty())).await
+    let goal = q.goal.as_deref().filter(|g| !g.is_empty());
+    stats_section(&s.db, &v, Can::new(here, &v), goal).await
 }
 
-pub async fn reset(State(s): State<AppState>, Path(id): Path<i64>) -> WebResult<Markup> {
+pub async fn reset(
+    State(s): State<AppState>,
+    Extension(Here(here)): Extension<Here>,
+    Path(id): Path<i64>,
+) -> WebResult<Markup> {
     let v = load(&s.db, id).await?;
     db::reset_variation_data(&s.db, id).await?;
-    stats_section(&s.db, &v, None).await
+    stats_section(&s.db, &v, Can::new(here, &v), None).await
 }
 
 fn slot(position: usize) -> usize {
     position % MAX_SLOTS + 1
 }
 
-async fn stats_section(db: &Db, v: &Variation, goal: Option<&str>) -> WebResult<Markup> {
+async fn stats_section(db: &Db, v: &Variation, can: Can, goal: Option<&str>) -> WebResult<Markup> {
     let variants = db::list_variants(db, v.id).await?;
     let counts: BTreeMap<i64, Counts> = db::variant_counts(db, v.id, goal)
         .await?
@@ -364,9 +414,11 @@ async fn stats_section(db: &Db, v: &Variation, goal: Option<&str>) -> WebResult<
                 "Conversion rate = converted units ÷ exposed units. Significance: two-sided two-proportion z-test against control at α = 0.05. "
                 "Decide on a sample size up front; stopping as soon as a result turns significant inflates false positives."
             }
-            div.danger-zone {
-                button.link.danger hx-post={ "/dash/variations/" (v.id) "/reset" } hx-target="#stats" hx-swap="outerHTML"
-                    hx-confirm="Delete all impressions, conversions and sticky assignments for this variation?" { "Reset collected data" }
+            @if can.launch {
+                div.danger-zone {
+                    button.link.danger hx-post={ "/dash/variations/" (v.id) "/reset" } hx-target="#stats" hx-swap="outerHTML"
+                        hx-confirm="Delete all impressions, conversions and sticky assignments for this variation?" { "Reset collected data" }
+                }
             }
         }
     })

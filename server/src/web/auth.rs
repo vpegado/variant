@@ -156,9 +156,38 @@ pub async fn require_user(
         )
             .into_response());
     }
+    accept_invites(&state, &user).await?;
+    let perms = crate::access::Perms::load(&state.db, user.id).await?;
     req.extensions_mut().insert(CurrentUser(user));
     req.extensions_mut().insert(via);
+    req.extensions_mut().insert(perms);
     Ok(next.run(req).await)
+}
+
+/// Apply pending invites for the user's email: they join where they were
+/// invited the first time they sign in, by password or Cloudflare Access.
+pub async fn accept_invites(state: &AppState, user: &User) -> Result<(), WebError> {
+    for invite in db::accept_invites(&state.db, user).await? {
+        let place = match &invite.team_name {
+            Some(team) => format!("team {team} of {}", invite.org_name),
+            None => invite.org_name.clone(),
+        };
+        db::audit(
+            &state.db,
+            db::NewAudit {
+                user_id: user.id,
+                token_name: db::DASHBOARD,
+                action: "invite.accept",
+                summary: &format!("{} joined {place} as {} (invited)", user.email, invite.role),
+                organization_id: Some(invite.organization_id),
+                service_id: None,
+                variation_id: None,
+            },
+        )
+        .await?;
+        tracing::info!(email = %user.email, %place, role = %invite.role, "invite accepted");
+    }
+    Ok(())
 }
 
 pub async fn login_page(
@@ -234,15 +263,20 @@ pub async fn login(
         )
             .into_response());
     };
-    let token = db::create_session(&state.db, user.id, SESSION_TTL).await?;
-    let cookie = Cookie::build((COOKIE, token))
+    let cookie = session_cookie(&state, user.id).await?;
+    Ok((jar.add(cookie), Redirect::to("/dash")).into_response())
+}
+
+/// Start a password session for a user.
+pub async fn session_cookie(state: &AppState, user_id: i64) -> Result<Cookie<'static>, WebError> {
+    let token = db::create_session(&state.db, user_id, SESSION_TTL).await?;
+    Ok(Cookie::build((COOKIE, token))
         .path("/")
         .http_only(true)
         .same_site(SameSite::Lax)
         .secure(state.secure_cookies)
         .max_age(time_duration(SESSION_TTL))
-        .build();
-    Ok((jar.add(cookie), Redirect::to("/dash")).into_response())
+        .build())
 }
 
 pub async fn logout(
