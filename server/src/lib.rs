@@ -7,7 +7,6 @@ pub mod config_cache;
 pub mod db;
 pub mod edge;
 pub mod engine;
-pub mod impressions;
 pub mod manage;
 pub mod manage_api;
 pub mod mcp;
@@ -15,6 +14,7 @@ pub mod schema;
 pub mod seed;
 pub mod stats;
 pub mod web;
+pub mod writer;
 
 use axum::Router;
 use axum::routing::get;
@@ -34,8 +34,8 @@ pub struct AppState {
     pub password_login: bool,
     /// Each service's resolve configuration, reloaded when it changes.
     pub configs: std::sync::Arc<config_cache::ConfigCache>,
-    /// Impressions from resolve, written in batches (written at once by default).
-    pub impressions: std::sync::Arc<impressions::ImpressionBuffer>,
+    /// Writes the app API's rows with group commit.
+    pub writer: std::sync::Arc<writer::DbWriter>,
 }
 
 pub fn app(state: AppState) -> Router {

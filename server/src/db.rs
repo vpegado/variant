@@ -881,23 +881,25 @@ pub async fn unit_assignments(db: &Db, service_id: i64, unit_id: &str) -> Result
     .await
 }
 
-pub enum Write<'a> {
+/// A row to write for the app API: see [`crate::writer`], which batches them.
+#[derive(Debug, Clone)]
+pub enum Write {
     Assign {
         variation_id: i64,
         variant_id: i64,
-        unit_id: &'a str,
+        unit_id: String,
     },
     Impression {
         variation_id: i64,
         variant_id: i64,
-        unit_id: &'a str,
+        unit_id: String,
         at: i64,
     },
     Conversion {
         variation_id: i64,
         variant_id: i64,
-        unit_id: &'a str,
-        goal: &'a str,
+        unit_id: String,
+        goal: String,
         value: Option<f64>,
         at: i64,
     },
@@ -907,21 +909,28 @@ pub enum Write<'a> {
 /// limit of 32766 bound parameters.
 const ROWS_PER_INSERT: usize = 500;
 
-/// Apply assignment and event writes in one transaction, with one multi-row
-/// INSERT per table (per 500 rows) rather than a statement per row.
-pub async fn apply_writes(db: &Db, writes: &[Write<'_>]) -> Result<()> {
+/// Apply writes in a transaction of their own.
+pub async fn apply_writes(db: &Db, writes: &[Write]) -> Result<()> {
     if writes.is_empty() {
         return Ok(());
     }
+    let mut tx = db.begin().await?;
+    insert_writes(&mut tx, writes).await?;
+    tx.commit().await
+}
+
+/// Insert writes on a connection (or inside a transaction), with one
+/// multi-row INSERT per table per 500 rows.
+pub async fn insert_writes(conn: &mut sqlx::SqliteConnection, writes: &[Write]) -> Result<()> {
     let assigned_at = now_ms();
     let assignments: Vec<(i64, i64, &str)> = writes
         .iter()
-        .filter_map(|w| match *w {
+        .filter_map(|w| match w {
             Write::Assign {
                 variation_id,
                 variant_id,
                 unit_id,
-            } => Some((variation_id, variant_id, unit_id)),
+            } => Some((*variation_id, *variant_id, unit_id.as_str())),
             _ => None,
         })
         .collect();
@@ -937,7 +946,7 @@ pub async fn apply_writes(db: &Db, writes: &[Write<'_>]) -> Result<()> {
     );
     let events: Vec<EventRow> = writes
         .iter()
-        .filter_map(|w| match *w {
+        .filter_map(|w| match w {
             Write::Assign { .. } => None,
             Write::Impression {
                 variation_id,
@@ -945,13 +954,13 @@ pub async fn apply_writes(db: &Db, writes: &[Write<'_>]) -> Result<()> {
                 unit_id,
                 at,
             } => Some((
-                variation_id,
-                variant_id,
-                unit_id,
+                *variation_id,
+                *variant_id,
+                unit_id.as_str(),
                 "impression",
                 None,
                 None,
-                at,
+                *at,
             )),
             Write::Conversion {
                 variation_id,
@@ -961,18 +970,17 @@ pub async fn apply_writes(db: &Db, writes: &[Write<'_>]) -> Result<()> {
                 value,
                 at,
             } => Some((
-                variation_id,
-                variant_id,
-                unit_id,
+                *variation_id,
+                *variant_id,
+                unit_id.as_str(),
                 "conversion",
-                Some(goal),
-                value,
-                at,
+                Some(goal.as_str()),
+                *value,
+                *at,
             )),
         })
         .collect();
 
-    let mut tx = db.begin().await?;
     for chunk in assignments.chunks(ROWS_PER_INSERT) {
         let sql = format!(
             "INSERT OR IGNORE INTO assignments (variation_id, unit_id, variant_id, assigned_at) VALUES {}",
@@ -986,7 +994,7 @@ pub async fn apply_writes(db: &Db, writes: &[Write<'_>]) -> Result<()> {
                 .bind(variant_id)
                 .bind(assigned_at);
         }
-        q.execute(&mut *tx).await?;
+        q.execute(&mut *conn).await?;
     }
     for chunk in events.chunks(ROWS_PER_INSERT) {
         let sql = format!(
@@ -1004,9 +1012,9 @@ pub async fn apply_writes(db: &Db, writes: &[Write<'_>]) -> Result<()> {
                 .bind(value)
                 .bind(at);
         }
-        q.execute(&mut *tx).await?;
+        q.execute(&mut *conn).await?;
     }
-    tx.commit().await
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

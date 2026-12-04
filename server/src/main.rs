@@ -1,7 +1,7 @@
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
-use variant_server::{AppState, app, db, impressions::ImpressionBuffer, seed, web};
+use variant_server::{AppState, app, db, seed, web};
 
 #[derive(Parser)]
 #[command(name = "variant", version, about = "Self-hosted A/B testing service")]
@@ -56,10 +56,6 @@ struct ServeArgs {
     /// Allow signing in with email and password (turn off to use only Cloudflare Access).
     #[arg(long, env = "VARIANT_PASSWORD_LOGIN", default_value_t = true, action = clap::ArgAction::Set)]
     password_login: bool,
-    /// Write impressions from resolve in batches at this interval, in
-    /// milliseconds; 0 writes them in each request.
-    #[arg(long, env = "VARIANT_IMPRESSION_FLUSH_MS", default_value_t = 100)]
-    impression_flush_ms: u64,
 }
 
 #[derive(Subcommand)]
@@ -110,7 +106,6 @@ async fn main() -> anyhow::Result<()> {
                 cf_access_aud,
                 cf_access_create_users,
                 password_login,
-                impression_flush_ms,
             } = cli.serve;
             let cf_access = match (cf_access_team, cf_access_aud) {
                 (Some(team), Some(aud)) if !team.trim().is_empty() && !aud.trim().is_empty() => {
@@ -154,11 +149,9 @@ async fn main() -> anyhow::Result<()> {
                 cf_access,
                 password_login,
                 configs: Default::default(),
-                impressions: std::sync::Arc::new(ImpressionBuffer::new(
-                    std::time::Duration::from_millis(impression_flush_ms),
-                )),
+                writer: Default::default(),
             };
-            let (db, impressions) = (state.db.clone(), state.impressions.clone());
+            let (db, writer) = (state.db.clone(), state.writer.clone());
             let listener = tokio::net::TcpListener::bind(&bind)
                 .await
                 .with_context(|| format!("binding {bind}"))?;
@@ -166,9 +159,9 @@ async fn main() -> anyhow::Result<()> {
             axum::serve(listener, app(state))
                 .with_graceful_shutdown(shutdown())
                 .await?;
-            let pending = impressions.pending();
-            impressions.flush(&db).await;
-            tracing::info!(impressions = pending, "wrote pending impressions; stopped");
+            // Requests have finished; write the impressions still queued.
+            writer.flush(&db).await?;
+            tracing::info!("stopped");
         }
         Command::CreateUser {
             email,

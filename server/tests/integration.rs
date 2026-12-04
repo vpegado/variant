@@ -4,9 +4,8 @@ use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use std::time::Duration;
 use tower::ServiceExt;
-use variant_server::impressions::ImpressionBuffer;
+use variant_server::writer::DbWriter;
 use variant_server::{AppState, app, db, seed, web};
 
 const KEY: &str = "vk_test_key_123";
@@ -14,6 +13,7 @@ const KEY: &str = "vk_test_key_123";
 struct Harness {
     app: Router,
     db: db::Db,
+    writer: Arc<DbWriter>,
     _dir: TempDir,
 }
 
@@ -25,10 +25,6 @@ impl Drop for TempDir {
 }
 
 async fn harness() -> Harness {
-    harness_with(Default::default()).await
-}
-
-async fn harness_with(impressions: Arc<ImpressionBuffer>) -> Harness {
     let dir = std::env::temp_dir().join(format!("variant-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let url = format!("sqlite://{}", dir.join("test.db").display());
@@ -42,11 +38,13 @@ async fn harness_with(impressions: Arc<ImpressionBuffer>) -> Harness {
         cf_access: None,
         password_login: true,
         configs: Default::default(),
-        impressions,
+        writer: Default::default(),
     };
+    let writer = state.writer.clone();
     Harness {
         app: app(state),
         db: pool,
+        writer,
         _dir: TempDir(dir),
     }
 }
@@ -69,8 +67,10 @@ async fn api(app: &Router, path: &str, body: Value) -> (StatusCode, Value) {
     (status, serde_json::from_str(&body).unwrap_or(Value::Null))
 }
 
-async fn count(db: &db::Db, sql: &'static str) -> i64 {
-    sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
+/// Count rows, after the writer has written what resolve queued.
+async fn count(h: &Harness, sql: &'static str) -> i64 {
+    h.writer.flush(&h.db).await.unwrap();
+    sqlx::query_scalar(sql).fetch_one(&h.db).await.unwrap()
 }
 
 #[tokio::test]
@@ -107,14 +107,10 @@ async fn resolve_is_sticky_and_tracks_impressions() {
     assert_eq!(second["assignments"]["hero-headline"]["reason"], "sticky");
 
     assert_eq!(
-        count(
-            &h.db,
-            "SELECT COUNT(*) FROM events WHERE kind = 'impression'"
-        )
-        .await,
+        count(&h, "SELECT COUNT(*) FROM events WHERE kind = 'impression'").await,
         4
     );
-    assert_eq!(count(&h.db, "SELECT COUNT(*) FROM assignments").await, 2);
+    assert_eq!(count(&h, "SELECT COUNT(*) FROM assignments").await, 2);
 }
 
 /// Resolve caches each service's configuration; every kind of change, made
@@ -181,63 +177,70 @@ async fn resolve_sees_every_configuration_change() {
     assert!(res["assignments"].get("cta-color").is_some());
 }
 
+/// Many requests at once: the writer groups their rows into few
+/// transactions, and every response still reports exactly what it recorded.
 #[tokio::test]
-async fn buffered_impressions_are_written_in_batches() {
-    let buffer = Arc::new(ImpressionBuffer::new(Duration::from_millis(50)));
-    let h = harness_with(buffer.clone()).await;
-    let impressions = "SELECT COUNT(*) FROM events WHERE kind = 'impression'";
-    for unit in ["b-1", "b-2", "b-3"] {
-        let (status, res) = api(
-            &h.app,
-            "/api/v1/resolve",
-            json!({ "unitId": unit, "attributes": { "device": "desktop" } }),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{res}");
+async fn concurrent_writes_are_grouped_and_all_recorded() {
+    let h = harness().await;
+    let mut tasks = Vec::new();
+    for i in 0..40 {
+        let app = h.app.clone();
+        tasks.push(tokio::spawn(async move {
+            let unit = format!("g-{i}");
+            let body = json!({ "unitId": unit, "attributes": { "device": "desktop" } });
+            let (status, _) = api(&app, "/api/v1/resolve", body).await;
+            assert_eq!(status, StatusCode::OK);
+            // The conversion finds the assignments resolve just made.
+            let (status, res) = api(
+                &app,
+                "/api/v1/events",
+                json!({ "events": [{ "type": "conversion", "unitId": unit, "goal": "purchase", "value": 1 }] }),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            res["recorded"].as_i64().unwrap()
+        }));
     }
-    // Assignments are written at once; impressions wait.
-    assert_eq!(count(&h.db, "SELECT COUNT(*) FROM assignments").await, 6);
-    assert_eq!(count(&h.db, impressions).await, 0);
-    assert_eq!(buffer.pending(), 6);
-    // The timer writes them.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(buffer.pending(), 0);
-    assert_eq!(count(&h.db, impressions).await, 6);
-    // A conversion right after resolve still finds the assignment.
-    let (_, res) = api(
-        &h.app,
-        "/api/v1/events",
-        json!({ "events": [{ "type": "conversion", "unitId": "b-1", "goal": "purchase" }] }),
-    )
-    .await;
-    assert_eq!(res["recorded"], 2, "{res}");
+    let mut recorded = 0;
+    for t in tasks {
+        recorded += t.await.unwrap();
+    }
+    assert_eq!(recorded, 80);
+    assert_eq!(count(&h, "SELECT COUNT(*) FROM assignments").await, 80);
+    assert_eq!(
+        count(&h, "SELECT COUNT(*) FROM events WHERE kind = 'impression'").await,
+        80
+    );
+    assert_eq!(
+        count(&h, "SELECT COUNT(*) FROM events WHERE kind = 'conversion'").await,
+        80
+    );
 }
 
+/// A job that fails (here: a variation that doesn't exist) fails alone; the
+/// jobs committed with it are kept.
 #[tokio::test]
-async fn buffered_impressions_of_a_deleted_variation_are_dropped_alone() {
-    // A long interval: nothing is written until flush.
-    let buffer = Arc::new(ImpressionBuffer::new(Duration::from_secs(3600)));
-    let h = harness_with(buffer.clone()).await;
-    api(
-        &h.app,
-        "/api/v1/resolve",
-        json!({ "unitId": "d-1", "attributes": { "device": "desktop" } }),
-    )
-    .await;
-    assert_eq!(buffer.pending(), 2);
-    sqlx::query("DELETE FROM variations WHERE key = 'cta-color'")
-        .execute(&h.db)
-        .await
-        .unwrap();
-    buffer.flush(&h.db).await;
-    assert_eq!(buffer.pending(), 0);
-    let kept: Vec<String> = sqlx::query_scalar(
-        "SELECT v.key FROM events e JOIN variations v ON v.id = e.variation_id WHERE e.kind = 'impression'",
-    )
-    .fetch_all(&h.db)
-    .await
-    .unwrap();
-    assert_eq!(kept, ["hero-headline"]);
+async fn a_failing_write_does_not_take_its_batch_down() {
+    let h = harness().await;
+    let (variation, variant): (i64, i64) =
+        sqlx::query_as("SELECT variation_id, id FROM variants LIMIT 1")
+            .fetch_one(&h.db)
+            .await
+            .unwrap();
+    let row = |variation_id: i64, unit: &str| db::Write::Impression {
+        variation_id,
+        variant_id: variant,
+        unit_id: unit.into(),
+        at: 1,
+    };
+    let (good, bad, also_good) = tokio::join!(
+        h.writer.write(&h.db, vec![row(variation, "ok-1")]),
+        h.writer.write(&h.db, vec![row(999_999, "missing")]),
+        h.writer.write(&h.db, vec![row(variation, "ok-2")]),
+    );
+    assert!(good.is_ok() && also_good.is_ok());
+    assert!(bad.unwrap_err().to_string().contains("FOREIGN KEY"));
+    assert_eq!(count(&h, "SELECT COUNT(*) FROM events").await, 2);
 }
 
 #[tokio::test]
@@ -255,7 +258,7 @@ async fn targeting_mismatch_gets_control_and_is_not_counted() {
     assert_eq!(cta["inExperiment"], false);
     assert!(res["assignments"].get("hero-headline").is_none());
     assert_eq!(res["warnings"][0], "unknown variation \"nope\"");
-    assert_eq!(count(&h.db, "SELECT COUNT(*) FROM events").await, 0);
+    assert_eq!(count(&h, "SELECT COUNT(*) FROM events").await, 0);
 }
 
 #[tokio::test]
@@ -307,7 +310,7 @@ async fn conversions_are_attributed_to_assigned_variants() {
     assert_eq!(rejected, vec![3, 4]);
     assert_eq!(
         count(
-            &h.db,
+            &h,
             "SELECT CAST(SUM(value) AS INTEGER) FROM events WHERE kind = 'conversion'"
         )
         .await,
@@ -324,7 +327,7 @@ async fn deferred_impressions() {
         json!({ "unitId": "lazy", "variations": ["hero-headline"], "trackImpressions": false }),
     )
     .await;
-    assert_eq!(count(&h.db, "SELECT COUNT(*) FROM events").await, 0);
+    assert_eq!(count(&h, "SELECT COUNT(*) FROM events").await, 0);
     let (_, res) = api(
         &h.app,
         "/api/v1/events",
@@ -337,11 +340,7 @@ async fn deferred_impressions() {
     assert_eq!(res["accepted"], 1);
     assert_eq!(res["rejected"][0]["index"], 1);
     assert_eq!(
-        count(
-            &h.db,
-            "SELECT COUNT(*) FROM events WHERE kind = 'impression'"
-        )
-        .await,
+        count(&h, "SELECT COUNT(*) FROM events WHERE kind = 'impression'").await,
         1
     );
 }

@@ -39,7 +39,7 @@ async fn harness(edge_secret: Option<&str>) -> Harness {
         cf_access: None,
         password_login: true,
         configs: Default::default(),
-        impressions: Default::default(),
+        writer: Default::default(),
     };
     Harness {
         app: app(state),

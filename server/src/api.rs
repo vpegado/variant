@@ -22,7 +22,6 @@ use tower_http::cors::{Any, CorsLayer};
 use crate::AppState;
 use crate::db::{self, Write};
 use crate::engine::{self, Reason};
-use crate::impressions::Impression;
 
 const MAX_UNIT_ID_LEN: usize = 256;
 const MAX_EVENTS: usize = 500;
@@ -231,11 +230,11 @@ async fn resolve(
                 writes.push(Write::Assign {
                     variation_id: config.id,
                     variant_id: variant.id,
-                    unit_id: &req.unit_id,
+                    unit_id: req.unit_id.clone(),
                 });
             }
             if req.track_impressions {
-                impressions.push(Impression {
+                impressions.push(Write::Impression {
                     variation_id: config.id,
                     variant_id: variant.id,
                     unit_id: req.unit_id.clone(),
@@ -256,9 +255,9 @@ async fn resolve(
             },
         );
     }
-    // Assignments now (stickiness and conversions need them), impressions batched.
-    db::apply_writes(&state.db, &writes).await?;
-    state.impressions.record(&state.db, impressions).await?;
+    // Wait for assignments (stickiness and conversions need them), not for impressions.
+    state.writer.write(&state.db, writes).await?;
+    state.writer.write_later(&state.db, impressions).await?;
 
     Ok(Json(ResolveResponse {
         unit_id: req.unit_id.clone(),
@@ -387,7 +386,7 @@ async fn events(
                         writes.push(Write::Impression {
                             variation_id: a.variation_id,
                             variant_id: a.variant_id,
-                            unit_id,
+                            unit_id: unit_id.clone(),
                             at: event_time(*timestamp, now),
                         });
                     }
@@ -413,8 +412,8 @@ async fn events(
                         writes.push(Write::Conversion {
                             variation_id: a.variation_id,
                             variant_id: a.variant_id,
-                            unit_id,
-                            goal: goal.trim(),
+                            unit_id: unit_id.clone(),
+                            goal: goal.trim().to_owned(),
                             value: *value,
                             at: event_time(*timestamp, now),
                         });
@@ -424,10 +423,11 @@ async fn events(
         }
     }
     rejected.sort_by_key(|r| r.index);
-    db::apply_writes(&state.db, &writes).await?;
+    let recorded = writes.len();
+    state.writer.write(&state.db, writes).await?;
     Ok(Json(EventsResponse {
         accepted,
-        recorded: writes.len(),
+        recorded,
         rejected,
     }))
 }
