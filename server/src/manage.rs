@@ -176,8 +176,13 @@ pub struct Manager<'a> {
 }
 
 impl Manager<'_> {
+    /// A dashboard page's public address.
     fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.public_url.trim_end_matches('/'))
+        format!(
+            "{}{}{path}",
+            self.public_url.trim_end_matches('/'),
+            crate::web::BASE
+        )
     }
 
     async fn audit(

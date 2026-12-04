@@ -81,7 +81,7 @@ async fn tokens_section(
                                     @if t.revoked_at.is_some() {
                                         span.muted.small { "revoked" }
                                     } @else {
-                                        button.link.danger hx-delete={ "/tokens/" (t.id) }
+                                        button.link.danger hx-delete={ "/dash/tokens/" (t.id) }
                                             hx-confirm={ "Revoke token “" (t.name) "”? Agents and scripts using it stop working immediately." }
                                             hx-target="#tokens" hx-swap="outerHTML" { "Revoke" }
                                     }
@@ -91,7 +91,7 @@ async fn tokens_section(
                     }
                 }
             }
-            form.create.stack hx-post="/tokens" hx-target="#tokens" hx-swap="outerHTML" {
+            form.create.stack hx-post="/dash/tokens" hx-target="#tokens" hx-swap="outerHTML" {
                 (ui::error_box(error))
                 div.row {
                     input.grow name="name" placeholder="Token name, e.g. claude-code on my laptop" required maxlength="100";

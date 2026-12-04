@@ -6,13 +6,13 @@ use maud::{DOCTYPE, Markup, PreEscaped, html};
 pub use super::highlight::Lang;
 use super::highlight::highlight;
 
-pub const HTMX_PATH: &str = "/assets/htmx-4.0.2.min.js";
+pub const HTMX_PATH: &str = "/dash/assets/htmx-4.0.2.min.js";
 /// Stylesheet URL with a hash of its content, so browsers fetch it again
 /// whenever it changes (and can cache it for good otherwise).
 pub static CSS_PATH: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     use sha2::{Digest, Sha256};
     let hash = hex::encode(Sha256::digest(super::APP_CSS.as_bytes()));
-    format!("/assets/app.css?v={}", &hash[..12])
+    format!("/dash/assets/app.css?v={}", &hash[..12])
 });
 
 pub struct Crumb {
@@ -49,7 +49,7 @@ pub fn page(title: &str, user_email: Option<&str>, crumbs: &[Crumb], body: Marku
             }
             body {
                 header.topbar {
-                    a.brand href="/" { span.logo { "◐" } "Variant" }
+                    a.brand href="/dash" { span.logo { "◐" } "Variant" }
                     @if !crumbs.is_empty() {
                         nav.crumbs aria-label="Breadcrumb" {
                             @for (i, c) in crumbs.iter().enumerate() {
@@ -63,9 +63,9 @@ pub fn page(title: &str, user_email: Option<&str>, crumbs: &[Crumb], body: Marku
                     }
                     @if let Some(email) = user_email {
                         div.user {
-                            a href="/tokens" { "Access tokens" }
+                            a href="/dash/tokens" { "Access tokens" }
                             span.muted { (email) }
-                            button.link hx-post="/logout" { "Sign out" }
+                            button.link hx-post="/dash/logout" { "Sign out" }
                         }
                     }
                 }

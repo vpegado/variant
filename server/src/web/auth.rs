@@ -58,9 +58,9 @@ pub async fn require_user(
     };
     let Some(user) = user else {
         return Ok(if is_htmx(req.headers()) {
-            ([("HX-Redirect", "/login")], StatusCode::UNAUTHORIZED).into_response()
+            ([("HX-Redirect", "/dash/login")], StatusCode::UNAUTHORIZED).into_response()
         } else {
-            Redirect::to("/login").into_response()
+            Redirect::to("/dash/login").into_response()
         });
     };
     if req.method() != Method::GET && !is_htmx(req.headers()) {
@@ -87,7 +87,7 @@ fn login_form(error: Option<&str>, email: &str) -> maud::Markup {
             section.card.login {
                 h1 { "Sign in to Variant" }
                 (ui::error_box(error))
-                form method="post" action="/login" {
+                form method="post" action="/dash/login" {
                     label { "Email" input type="email" name="email" value=(email) required autofocus autocomplete="username"; }
                     label { "Password" input type="password" name="password" required autocomplete="current-password"; }
                     button.primary type="submit" { "Sign in" }
@@ -133,7 +133,7 @@ pub async fn login(
         .secure(state.secure_cookies)
         .max_age(time_duration(SESSION_TTL))
         .build();
-    Ok((jar.add(cookie), Redirect::to("/")).into_response())
+    Ok((jar.add(cookie), Redirect::to("/dash")).into_response())
 }
 
 pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> Result<Response, WebError> {
@@ -141,7 +141,7 @@ pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> Result<Res
         db::delete_session(&state.db, c.value()).await?;
     }
     let jar = jar.remove(Cookie::build(COOKIE).path("/"));
-    Ok((jar, [("HX-Redirect", "/login")], StatusCode::OK).into_response())
+    Ok((jar, [("HX-Redirect", "/dash/login")], StatusCode::OK).into_response())
 }
 
 fn time_duration(d: Duration) -> time::Duration {

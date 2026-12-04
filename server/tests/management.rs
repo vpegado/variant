@@ -265,7 +265,7 @@ async fn agent_builds_a_service_and_an_experiment() {
         v["dashboardUrl"]
             .as_str()
             .unwrap()
-            .starts_with("http://localhost:8080/variations/")
+            .starts_with("http://localhost:8080/dash/variations/")
     );
 
     // Same request again: nothing changes (idempotent).
@@ -711,7 +711,7 @@ async fn mcp_server() {
 #[tokio::test]
 async fn dashboard_creates_tokens_and_shows_agent_activity() {
     let h = harness().await;
-    let req = Request::post("/login")
+    let req = Request::post("/dash/login")
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from(
             "email=admin%40example.com&password=correct+horse",
@@ -726,7 +726,7 @@ async fn dashboard_creates_tokens_and_shows_agent_activity() {
         .unwrap()
         .to_owned();
 
-    let req = Request::post("/tokens")
+    let req = Request::post("/dash/tokens")
         .header(header::COOKIE, &cookie)
         .header("hx-request", "true")
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
@@ -754,7 +754,7 @@ async fn dashboard_creates_tokens_and_shows_agent_activity() {
         .fetch_one(&h.db)
         .await
         .unwrap();
-    let req = Request::get(format!("/variations/{id}"))
+    let req = Request::get(format!("/dash/variations/{id}"))
         .header(header::COOKIE, &cookie)
         .body(Body::empty())
         .unwrap();
@@ -765,7 +765,7 @@ async fn dashboard_creates_tokens_and_shows_agent_activity() {
         "activity"
     );
 
-    let req = Request::get("/tokens")
+    let req = Request::get("/dash/tokens")
         .header(header::COOKIE, &cookie)
         .body(Body::empty())
         .unwrap();

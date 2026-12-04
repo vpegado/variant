@@ -96,16 +96,16 @@ fn orgs_section(orgs: &[Organization], error: Option<&str>) -> Markup {
                     tbody {
                         @for o in orgs {
                             tr {
-                                td { a href={ "/orgs/" (o.id) } { (o.name) } }
+                                td { a href={ "/dash/orgs/" (o.id) } { (o.name) } }
                                 td { code { (o.slug) } }
                                 td.num { (o.child_count) }
-                                td.actions { (delete_button(&format!("/orgs/{}", o.id), &format!("Delete organization “{}” with all its teams, services and data?", o.name))) }
+                                td.actions { (delete_button(&format!("/dash/orgs/{}", o.id), &format!("Delete organization “{}” with all its teams, services and data?", o.name))) }
                             }
                         }
                     }
                 }
             }
-            (create_form("/orgs", "Organization name", error, false))
+            (create_form("/dash/orgs", "Organization name", error, false))
         }
     }
 }
@@ -142,7 +142,10 @@ pub async fn org_page(
     Ok(ui::page(
         &org.name,
         Some(&user.email),
-        &[Crumb::link("Organizations", "/"), Crumb::here(&org.name)],
+        &[
+            Crumb::link("Organizations", "/dash"),
+            Crumb::here(&org.name),
+        ],
         html! {
             div.page-head { h1 { (org.name) } p.muted { "Teams in this organization." } }
             (teams_section(&org, &teams, None))
@@ -162,16 +165,16 @@ fn teams_section(org: &Organization, teams: &[Team], error: Option<&str>) -> Mar
                     tbody {
                         @for t in teams {
                             tr {
-                                td { a href={ "/teams/" (t.id) } { (t.name) } }
+                                td { a href={ "/dash/teams/" (t.id) } { (t.name) } }
                                 td { code { (t.slug) } }
                                 td.num { (t.child_count) }
-                                td.actions { (delete_button(&format!("/orgs/{}/teams/{}", org.id, t.id), &format!("Delete team “{}” with all its services and data?", t.name))) }
+                                td.actions { (delete_button(&format!("/dash/orgs/{}/teams/{}", org.id, t.id), &format!("Delete team “{}” with all its services and data?", t.name))) }
                             }
                         }
                     }
                 }
             }
-            (create_form(&format!("/orgs/{}/teams", org.id), "Team name", error, false))
+            (create_form(&format!("/dash/orgs/{}/teams", org.id), "Team name", error, false))
         }
     }
 }
@@ -211,8 +214,8 @@ pub async fn delete_team(
 async fn team_crumbs(db: &Db, team: &Team) -> WebResult<Vec<Crumb>> {
     let org = db::get_org(db, team.organization_id).await?.or_404()?;
     Ok(vec![
-        Crumb::link("Organizations", "/"),
-        Crumb::link(org.name, format!("/orgs/{}", org.id)),
+        Crumb::link("Organizations", "/dash"),
+        Crumb::link(org.name, format!("/dash/orgs/{}", org.id)),
     ])
 }
 
@@ -220,10 +223,10 @@ async fn team_crumbs(db: &Db, team: &Team) -> WebResult<Vec<Crumb>> {
 pub async fn service_crumbs(db: &Db, service: &Service) -> WebResult<Vec<Crumb>> {
     let team = db::get_team(db, service.team_id).await?.or_404()?;
     let mut crumbs = team_crumbs(db, &team).await?;
-    crumbs.push(Crumb::link(team.name, format!("/teams/{}", team.id)));
+    crumbs.push(Crumb::link(team.name, format!("/dash/teams/{}", team.id)));
     crumbs.push(Crumb::link(
         &service.name,
-        format!("/services/{}", service.id),
+        format!("/dash/services/{}", service.id),
     ));
     Ok(crumbs)
 }
@@ -260,17 +263,17 @@ fn services_section(team: &Team, services: &[Service], error: Option<&str>) -> M
                     tbody {
                         @for svc in services {
                             tr {
-                                td { a href={ "/services/" (svc.id) } { (svc.name) } }
+                                td { a href={ "/dash/services/" (svc.id) } { (svc.name) } }
                                 td { code { (svc.slug) } }
                                 td.muted { (svc.description) }
                                 td.num { (svc.child_count) }
-                                td.actions { (delete_button(&format!("/teams/{}/services/{}", team.id, svc.id), &format!("Delete service “{}” with all variations, keys and data?", svc.name))) }
+                                td.actions { (delete_button(&format!("/dash/teams/{}/services/{}", team.id, svc.id), &format!("Delete service “{}” with all variations, keys and data?", svc.name))) }
                             }
                         }
                     }
                 }
             }
-            (create_form(&format!("/teams/{}/services", team.id), "Service name", error, true))
+            (create_form(&format!("/dash/teams/{}/services", team.id), "Service name", error, true))
         }
     }
 }
@@ -355,7 +358,7 @@ async fn variations_section(db: &Db, service: &Service, error: Option<&str>) -> 
                     tbody {
                         @for v in &variations {
                             tr {
-                                td { a href={ "/variations/" (v.id) } { (v.name) } }
+                                td { a href={ "/dash/variations/" (v.id) } { (v.name) } }
                                 td { code { (v.key) } }
                                 td { (ui::status_badge(&v.status)) }
                                 td.num { (v.variant_count) }
@@ -366,7 +369,7 @@ async fn variations_section(db: &Db, service: &Service, error: Option<&str>) -> 
                     }
                 }
             }
-            form.create hx-post={ "/services/" (service.id) "/variations" } hx-target="closest section" hx-swap="outerHTML" {
+            form.create hx-post={ "/dash/services/" (service.id) "/variations" } hx-target="closest section" hx-swap="outerHTML" {
                 (ui::error_box(error))
                 div.row {
                     input name="name" placeholder="Variation name, e.g. Hero headline" required maxlength="100";
@@ -390,7 +393,9 @@ pub async fn create_variation(
         Ok((name, key)) => {
             match db::create_variation(&s.db, id, &key, &name, form.description.trim()).await {
                 Ok(new_id) => {
-                    return Ok([("HX-Redirect", format!("/variations/{new_id}"))].into_response());
+                    return Ok(
+                        [("HX-Redirect", format!("/dash/variations/{new_id}"))].into_response()
+                    );
                 }
                 Err(e) => conflict_message(e, "variation")?,
             }
@@ -424,13 +429,13 @@ async fn params_section(db: &Db, service: &Service, error: Option<&str>) -> WebR
                                 td { code { (p.key) } }
                                 td { (p.kind) }
                                 td.muted { (p.description) }
-                                td.actions { (delete_button(&format!("/services/{}/params/{}", service.id, p.id), &format!("Remove parameter “{}”?", p.key))) }
+                                td.actions { (delete_button(&format!("/dash/services/{}/params/{}", service.id, p.id), &format!("Remove parameter “{}”?", p.key))) }
                             }
                         }
                     }
                 }
             }
-            form.create hx-post={ "/services/" (service.id) "/params" } hx-target="closest section" hx-swap="outerHTML" {
+            form.create hx-post={ "/dash/services/" (service.id) "/params" } hx-target="closest section" hx-swap="outerHTML" {
                 (ui::error_box(error))
                 div.row {
                     input name="key" placeholder="key, e.g. country" required maxlength="64";
@@ -515,7 +520,7 @@ async fn keys_section(
                                     @if k.revoked_at.is_some() {
                                         span.muted.small { "revoked" }
                                     } @else {
-                                        button.link.danger hx-delete={ "/services/" (service.id) "/keys/" (k.id) }
+                                        button.link.danger hx-delete={ "/dash/services/" (service.id) "/keys/" (k.id) }
                                             hx-confirm={ "Revoke key “" (k.name) "”? Apps using it stop working immediately." }
                                             hx-target="closest section" hx-swap="outerHTML" { "Revoke" }
                                     }
@@ -525,7 +530,7 @@ async fn keys_section(
                     }
                 }
             }
-            form.create hx-post={ "/services/" (service.id) "/keys" } hx-target="closest section" hx-swap="outerHTML" {
+            form.create hx-post={ "/dash/services/" (service.id) "/keys" } hx-target="closest section" hx-swap="outerHTML" {
                 (ui::error_box(error))
                 div.row {
                     input.grow name="name" placeholder="Key name, e.g. production web" required maxlength="100";

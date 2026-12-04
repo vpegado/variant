@@ -82,7 +82,7 @@ async fn head_section(db: &Db, v: &Variation, error: Option<&str>) -> WebResult<
                 }
             }
             (ui::error_box(error))
-            form.status-controls hx-post={ "/variations/" (v.id) "/status" } hx-target="#variation-head" hx-swap="outerHTML" {
+            form.status-controls hx-post={ "/dash/variations/" (v.id) "/status" } hx-target="#variation-head" hx-swap="outerHTML" {
                 @match status {
                     Status::Draft => { button.primary name="status" value="running" { "Start experiment" } }
                     Status::Running => {
@@ -104,7 +104,7 @@ async fn head_section(db: &Db, v: &Variation, error: Option<&str>) -> WebResult<
                         button name="status" value="details" { "Save details" }
                     }
                 }
-                button.link.danger type="button" hx-delete={ "/variations/" (v.id) }
+                button.link.danger type="button" hx-delete={ "/dash/variations/" (v.id) }
                     hx-confirm={ "Delete variation “" (v.name) "” and all its data? Apps asking for “" (v.key) "” will get no variant." } { "Delete" }
             }
         }
@@ -192,7 +192,7 @@ pub async fn set_status(
 pub async fn delete(State(s): State<AppState>, Path(id): Path<i64>) -> WebResult<Response> {
     let v = load(&s.db, id).await?;
     db::delete_variation(&s.db, v.service_id, id).await?;
-    Ok([("HX-Redirect", format!("/services/{}", v.service_id))].into_response())
+    Ok([("HX-Redirect", format!("/dash/services/{}", v.service_id))].into_response())
 }
 
 // ---------------------------------------------------------------------------
@@ -278,10 +278,10 @@ async fn stats_section(db: &Db, v: &Variation, goal: Option<&str>) -> WebResult<
         .map(|g| format!("?goal={}", urlencode(g)))
         .unwrap_or_default();
     Ok(html! {
-        section.card #stats hx-get={ "/variations/" (v.id) "/stats" (goal_qs) } hx-trigger="every 10s" hx-swap="outerHTML" {
+        section.card #stats hx-get={ "/dash/variations/" (v.id) "/stats" (goal_qs) } hx-trigger="every 10s" hx-swap="outerHTML" {
             div.section-head {
                 h2 { "Results" }
-                form.goal hx-get={ "/variations/" (v.id) "/stats" } hx-trigger="change" hx-target="#stats" hx-swap="outerHTML" {
+                form.goal hx-get={ "/dash/variations/" (v.id) "/stats" } hx-trigger="change" hx-target="#stats" hx-swap="outerHTML" {
                     label {
                         "Goal "
                         select name="goal" {
@@ -365,7 +365,7 @@ async fn stats_section(db: &Db, v: &Variation, goal: Option<&str>) -> WebResult<
                 "Decide on a sample size up front; stopping as soon as a result turns significant inflates false positives."
             }
             div.danger-zone {
-                button.link.danger hx-post={ "/variations/" (v.id) "/reset" } hx-target="#stats" hx-swap="outerHTML"
+                button.link.danger hx-post={ "/dash/variations/" (v.id) "/reset" } hx-target="#stats" hx-swap="outerHTML"
                     hx-confirm="Delete all impressions, conversions and sticky assignments for this variation?" { "Reset collected data" }
             }
         }
@@ -429,7 +429,7 @@ async fn variants_table(
     let schema = v.schema();
     let locked = locked(v);
     let total: i64 = variants.iter().map(|x| x.weight).sum();
-    let base = format!("/variations/{}", v.id);
+    let base = format!("/dash/variations/{}", v.id);
     let has_payloads = variants
         .iter()
         .any(|x| serde_json::from_str::<Value>(&x.payload).is_ok_and(|p| p.is_object()));
@@ -1043,7 +1043,7 @@ async fn targeting_section(db: &Db, v: &Variation, error: Option<&str>) -> WebRe
             h2 { "Targeting" }
             p.muted.small { "Who takes part. Everyone else gets the control variant and is not counted." }
             (ui::error_box(error))
-            form.row hx-post={ "/variations/" (v.id) "/targeting" } hx-target="#targeting" hx-swap="outerHTML" {
+            form.row hx-post={ "/dash/variations/" (v.id) "/targeting" } hx-target="#targeting" hx-swap="outerHTML" {
                 label.inline {
                     "Traffic in experiment "
                     input type="number" name="traffic_percent" min="0" max="100" value=(v.traffic_percent) style="width:5rem";
@@ -1060,12 +1060,12 @@ async fn targeting_section(db: &Db, v: &Variation, error: Option<&str>) -> WebRe
                         li {
                             code { (c.attribute) } " " span.op { (c.op.symbol()) } " "
                             @if c.op.takes_value() { code { (condition_value(&c.value)) } }
-                            button.link.danger hx-delete={ "/variations/" (v.id) "/conditions/" (i) } hx-target="#targeting" hx-swap="outerHTML" { "Remove" }
+                            button.link.danger hx-delete={ "/dash/variations/" (v.id) "/conditions/" (i) } hx-target="#targeting" hx-swap="outerHTML" { "Remove" }
                         }
                     }
                 }
             }
-            form.create hx-post={ "/variations/" (v.id) "/conditions" } hx-target="#targeting" hx-swap="outerHTML" {
+            form.create hx-post={ "/dash/variations/" (v.id) "/conditions" } hx-target="#targeting" hx-swap="outerHTML" {
                 (attribute_options(db, v.service_id).await?)
                 div.row {
                     input name="attribute" list="attributes" placeholder="attribute" required maxlength="64" style="width:7.5rem";
@@ -1176,12 +1176,12 @@ async fn overrides_section(db: &Db, v: &Variation, error: Option<&str>) -> WebRe
                     @for o in &overrides {
                         li {
                             code { (o.attribute) } " = " code { (o.value) } " → " strong { (o.variant_key) }
-                            button.link.danger hx-delete={ "/variations/" (v.id) "/overrides/" (o.id) } hx-target="#overrides" hx-swap="outerHTML" { "Remove" }
+                            button.link.danger hx-delete={ "/dash/variations/" (v.id) "/overrides/" (o.id) } hx-target="#overrides" hx-swap="outerHTML" { "Remove" }
                         }
                     }
                 }
             }
-            form.create hx-post={ "/variations/" (v.id) "/overrides" } hx-target="#overrides" hx-swap="outerHTML" {
+            form.create hx-post={ "/dash/variations/" (v.id) "/overrides" } hx-target="#overrides" hx-swap="outerHTML" {
                 div.row {
                     input name="attribute" list="attributes" value=(engine::UNIT_ID_ATTRIBUTE) required maxlength="64" style="width:6.5rem";
                     input.grow name="value" placeholder="value, e.g. qa-anna" required;

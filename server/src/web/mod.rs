@@ -11,11 +11,14 @@ mod variation;
 use axum::Router;
 use axum::http::{StatusCode, header};
 use axum::middleware::from_fn_with_state;
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post};
 use maud::html;
 
 use crate::AppState;
+
+/// Where the dashboard lives. The rest of the root belongs to the APIs (/api, /mcp).
+pub const BASE: &str = "/dash";
 
 const HTMX_JS: &[u8] = include_bytes!("../../assets/htmx-4.0.2.min.js");
 const APP_CSS: &str = include_str!("../../assets/app.css");
@@ -98,11 +101,16 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/tokens/{id}", delete(tokens::revoke))
         .layer(from_fn_with_state(state, auth::require_user));
 
-    Router::new()
+    let dashboard = Router::new()
         .route("/login", get(auth::login_page).post(auth::login))
-        .route(ui::HTMX_PATH, get(htmx_js))
+        .route(&ui::HTMX_PATH[BASE.len()..], get(htmx_js))
         .route("/assets/app.css", get(app_css))
-        .merge(protected)
+        .merge(protected);
+
+    Router::new()
+        .nest(BASE, dashboard)
+        .route("/", get(|| async { Redirect::permanent(BASE) }))
+        .route("/dash/", get(|| async { Redirect::permanent(BASE) }))
 }
 
 async fn htmx_js() -> Response {
@@ -157,7 +165,7 @@ impl IntoResponse for WebError {
             status.canonical_reason().unwrap_or("Error"),
             None,
             &[],
-            html! { section.card { h1 { (status.as_u16()) } p { (message) } p { a href="/" { "Back to start" } } } },
+            html! { section.card { h1 { (status.as_u16()) } p { (message) } p { a href=(BASE) { "Back to start" } } } },
         );
         (status, body).into_response()
     }

@@ -16,7 +16,7 @@ Organization ─┬─ Team ─┬─ Service ─┬─ API keys
 
 | Path                     | What                                                         |
 |--------------------------|--------------------------------------------------------------|
-| `server/`                | Rust service: HTTP API and dashboard (axum, SQLite, htmx 4.0.2) |
+| `server/`                | Rust service: HTTP API and dashboard (axum, SQLite, htmx 4.0.2); the dashboard is under `/dash` |
 | `clients/typescript/`    | `@variant/client`, the TypeScript client (no runtime dependencies) |
 | `clients/rust/`          | `variant-client`, the Rust client (async, Tokio + reqwest)     |
 | `edge/`                  | The app-facing API on Cloudflare Workers, one SQLite Durable Object per service |
@@ -42,7 +42,7 @@ npm run dev                       # http://localhost:3000
 npm run simulate -- 4000 7        # optional: 4000 simulated visitors over 7 days
 ```
 
-Open the dashboard at <http://localhost:8080> and go to
+Open the dashboard at <http://localhost:8080/dash> and go to
 **Acme Inc → Web → Storefront → Hero headline**.
 
 ### Docker

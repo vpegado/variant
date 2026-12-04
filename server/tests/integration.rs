@@ -254,7 +254,7 @@ async fn login(h: &Harness) -> String {
     )
     .await
     .unwrap();
-    let req = Request::post("/login")
+    let req = Request::post("/dash/login")
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from(
             "email=admin%40example.com&password=correct+horse",
@@ -269,10 +269,18 @@ async fn login(h: &Harness) -> String {
 #[tokio::test]
 async fn dashboard_requires_login() {
     let h = harness().await;
-    let (status, headers, _) = send(&h.app, Request::get("/").body(Body::empty()).unwrap()).await;
+    // The dashboard lives under /dash; the root and /dash/ point there.
+    for old in ["/", "/dash/"] {
+        let (status, headers, _) =
+            send(&h.app, Request::get(old).body(Body::empty()).unwrap()).await;
+        assert_eq!(status, StatusCode::PERMANENT_REDIRECT, "{old}");
+        assert_eq!(headers[header::LOCATION], "/dash");
+    }
+    let (status, headers, _) =
+        send(&h.app, Request::get("/dash").body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(headers[header::LOCATION], "/login");
-    let req = Request::post("/login")
+    assert_eq!(headers[header::LOCATION], "/dash/login");
+    let req = Request::post("/dash/login")
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from("email=x%40y.z&password=nope"))
         .unwrap();
@@ -290,9 +298,11 @@ async fn dashboard_pages_render_and_mutations_need_htmx() {
             .unwrap()
     };
 
-    let (status, _, body) = send(&h.app, get("/")).await;
+    let (status, _, body) = send(&h.app, get("/dash")).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("Acme Inc") && body.contains("htmx-4.0.2.min.js"));
+    assert!(body.contains("Acme Inc") && body.contains("/dash/assets/htmx-4.0.2.min.js"));
+    let (status, _, _) = send(&h.app, get("/dash/assets/htmx-4.0.2.min.js")).await;
+    assert_eq!(status, StatusCode::OK);
 
     // Generate some data so the results render with a chart.
     for i in 0..30 {
@@ -309,13 +319,13 @@ async fn dashboard_pages_render_and_mutations_need_htmx() {
         .fetch_one(&h.db)
         .await
         .unwrap();
-    let (status, _, body) = send(&h.app, get(&format!("/variations/{hero_id}"))).await;
+    let (status, _, body) = send(&h.app, get(&format!("/dash/variations/{hero_id}"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Cumulative conversion rate"), "chart missing");
     assert!(body.contains("Value / unit"));
     let (status, _, body) = send(
         &h.app,
-        get(&format!("/variations/{hero_id}/stats?goal=purchase")),
+        get(&format!("/dash/variations/{hero_id}/stats?goal=purchase")),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -332,21 +342,21 @@ async fn dashboard_pages_render_and_mutations_need_htmx() {
         r.body(Body::from(form.to_owned())).unwrap()
     };
     assert_eq!(
-        send(&h.app, post("/orgs", "name=Evil", false)).await.0,
+        send(&h.app, post("/dash/orgs", "name=Evil", false)).await.0,
         StatusCode::FORBIDDEN
     );
 
-    let (status, _, body) = send(&h.app, post("/orgs", "name=Globex+Corp&slug=", true)).await;
+    let (status, _, body) = send(&h.app, post("/dash/orgs", "name=Globex+Corp&slug=", true)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("globex-corp"));
-    let (_, _, body) = send(&h.app, post("/orgs", "name=Globex+Corp&slug=", true)).await;
+    let (_, _, body) = send(&h.app, post("/dash/orgs", "name=Globex+Corp&slug=", true)).await;
     assert!(body.contains("already exists"));
 
     // Variants: with a schema, a new variant starts from the control's payload.
     let (_, _, body) = send(
         &h.app,
         post(
-            &format!("/variations/{hero_id}/variants"),
+            &format!("/dash/variations/{hero_id}/variants"),
             "key=d&weight=2",
             true,
         ),
@@ -362,7 +372,7 @@ async fn dashboard_pages_render_and_mutations_need_htmx() {
     let (_, _, body) = send(
         &h.app,
         post(
-            &format!("/variations/{hero_id}/conditions"),
+            &format!("/dash/variations/{hero_id}/conditions"),
             "attribute=country&op=in&value=SE%2C+NO",
             true,
         ),
@@ -382,7 +392,7 @@ async fn dashboard_pages_render_and_mutations_need_htmx() {
     let (_, _, body) = send(
         &h.app,
         post(
-            &format!("/variations/{hero_id}/status"),
+            &format!("/dash/variations/{hero_id}/status"),
             &format!("status=completed&winner={control_id}"),
             true,
         ),
@@ -480,7 +490,7 @@ async fn payloads_are_locked_while_running_and_validated() {
     let cookie = login(&h).await;
     let hero = variation_id(&h.db, "hero-headline").await;
     let treatment = variant_id(&h.db, hero, "treatment").await;
-    let variant_url = format!("/variations/{hero}/variants/{treatment}");
+    let variant_url = format!("/dash/variations/{hero}/variants/{treatment}");
 
     // Running: payload and schema edits are refused, name/weight edits are fine.
     let (_, _, body) = send(
@@ -503,7 +513,7 @@ async fn payloads_are_locked_while_running_and_validated() {
         &h.app,
         htmx_post(
             &cookie,
-            &format!("/variations/{hero}/schema/fields"),
+            &format!("/dash/variations/{hero}/schema/fields"),
             "key=x&type=string",
         ),
     )
@@ -515,7 +525,7 @@ async fn payloads_are_locked_while_running_and_validated() {
         &h.app,
         htmx_post(
             &cookie,
-            &format!("/variations/{hero}/status"),
+            &format!("/dash/variations/{hero}/status"),
             "status=paused",
         ),
     )
@@ -569,7 +579,7 @@ async fn payloads_are_locked_while_running_and_validated() {
         &h.app,
         htmx_post(
             &cookie,
-            &format!("/variations/{hero}/schema/fields"),
+            &format!("/dash/variations/{hero}/schema/fields"),
             "key=discount&type=number&default=ten",
         ),
     )
@@ -583,7 +593,7 @@ async fn payloads_are_locked_while_running_and_validated() {
         &h.app,
         htmx_post(
             &cookie,
-            &format!("/variations/{hero}/schema/fields"),
+            &format!("/dash/variations/{hero}/schema/fields"),
             "key=discount&type=number&required=true",
         ),
     )
@@ -593,7 +603,7 @@ async fn payloads_are_locked_while_running_and_validated() {
         &h.app,
         htmx_post(
             &cookie,
-            &format!("/variations/{hero}/status"),
+            &format!("/dash/variations/{hero}/status"),
             "status=running",
         ),
     )
@@ -606,7 +616,7 @@ async fn payloads_are_locked_while_running_and_validated() {
     // Removing the field also strips it from payloads; the experiment can resume.
     let (_, _, body) = send(
         &h.app,
-        Request::delete(format!("/variations/{hero}/schema/fields/3"))
+        Request::delete(format!("/dash/variations/{hero}/schema/fields/3"))
             .header(header::COOKIE, &cookie)
             .header("HX-Request", "true")
             .body(Body::empty())
@@ -618,7 +628,7 @@ async fn payloads_are_locked_while_running_and_validated() {
         &h.app,
         htmx_post(
             &cookie,
-            &format!("/variations/{hero}/status"),
+            &format!("/dash/variations/{hero}/status"),
             "status=running",
         ),
     )
@@ -653,7 +663,7 @@ async fn schema_can_be_inferred_from_free_form_payloads() {
         .unwrap();
     let (_, _, body) = send(
         &h.app,
-        htmx_post(&cookie, &format!("/variations/{id}/schema/infer"), ""),
+        htmx_post(&cookie, &format!("/dash/variations/{id}/schema/infer"), ""),
     )
     .await;
     assert!(
@@ -685,7 +695,7 @@ async fn column_headings_rename_and_retype_fields() {
         &h.app,
         htmx_post(
             &cookie,
-            &format!("/variations/{cta}/status"),
+            &format!("/dash/variations/{cta}/status"),
             "status=paused",
         ),
     )
@@ -696,7 +706,7 @@ async fn column_headings_rename_and_retype_fields() {
         &h.app,
         htmx_post(
             &cookie,
-            &format!("/variations/{cta}/schema/fields"),
+            &format!("/dash/variations/{cta}/schema/fields"),
             "key=size&type=string",
         ),
     )
@@ -705,7 +715,7 @@ async fn column_headings_rename_and_retype_fields() {
         &h.app,
         htmx_post(
             &cookie,
-            &format!("/variations/{cta}/variants/{treatment}"),
+            &format!("/dash/variations/{cta}/variants/{treatment}"),
             "name=Orange&weight=1&field.color=%23ea580c&field.label=Buy&field.size=12",
         ),
     )
@@ -716,7 +726,7 @@ async fn column_headings_rename_and_retype_fields() {
         &h.app,
         htmx_post(
             &cookie,
-            &format!("/variations/{cta}/schema/fields/2"),
+            &format!("/dash/variations/{cta}/schema/fields/2"),
             "key=size&type=number",
         ),
     )
@@ -725,7 +735,7 @@ async fn column_headings_rename_and_retype_fields() {
         &h.app,
         htmx_post(
             &cookie,
-            &format!("/variations/{cta}/variants/{treatment}"),
+            &format!("/dash/variations/{cta}/variants/{treatment}"),
             "name=Orange&weight=1&field.color=%23ea580c&field.size=ten",
         ),
     )
@@ -741,7 +751,7 @@ async fn column_headings_rename_and_retype_fields() {
         &h.app,
         htmx_post(
             &cookie,
-            &format!("/variations/{cta}/schema/fields/2"),
+            &format!("/dash/variations/{cta}/schema/fields/2"),
             "key=fontSize&type=number&required=true&default=14",
         ),
     )
@@ -776,7 +786,7 @@ async fn column_headings_rename_and_retype_fields() {
         &h.app,
         htmx_post(
             &cookie,
-            &format!("/variations/{cta}/schema/fields/2"),
+            &format!("/dash/variations/{cta}/schema/fields/2"),
             "key=color&type=string",
         ),
     )
