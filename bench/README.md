@@ -2,7 +2,22 @@
 
 Tools for measuring how much traffic a Variant server handles and how its
 database grows ([issue #8](https://github.com/vpegado/variant/issues/8)).
-So far: the data generator. Load scripts follow.
+
+Everything in one command, from `bench/`:
+
+```sh
+cargo build --release --manifest-path ../server/Cargo.toml
+cargo run --release -- run --label laptop
+```
+
+It generates the datasets (once; later runs reuse them), starts a release
+server on a copy of each, runs every scenario and writes
+`results/<label>-<time>.md` and `.json`, with the machine they ran on. A full
+run takes about 8 minutes; `--quick` (2 s steps, 1 and 8 clients) checks
+that everything works in about a minute.
+
+The server and the load generator run on the same machine, so they compete
+for its CPU. Treat the numbers as a floor, and compare runs on one machine.
 
 ## Data generator
 
@@ -61,7 +76,35 @@ VARIANT_DATABASE_URL=sqlite://$PWD/data/1m.db VARIANT_BIND=127.0.0.1:8181 \
   ../server/target/release/variant
 ```
 
-### How long it takes
+## Load scenarios
+
+`variant-bench load` runs scenarios against a server that is already running
+on a generated database:
+
+```sh
+./target/release/variant-bench load --manifest data/1m.db.manifest.json \
+  --url http://127.0.0.1:8181 --scenario mix,events-50 --concurrency 1,4,16,64
+```
+
+| Scenario | Requests |
+|---|---|
+| `resolve-all-returning` | resolve every variation for a returning unit (sticky assignments) |
+| `resolve-all-new` | resolve every variation for a new unit (writes assignments) |
+| `resolve-one-returning` | resolve one variation for a returning unit |
+| `resolve-one-new` | resolve one variation for a new unit |
+| `events-1`, `events-50`, `events-500` | `POST /events` with that many events: impressions and conversions of returning units |
+| `mix` | 1 resolve of every variation (80% returning units) to 0.3 event batches of 5 |
+
+Resolves record impressions, as apps do by default. Each step runs a number
+of clients for `--duration` seconds after a warm-up; every client sends its
+next request as soon as the previous one answers. Throughput grows with the
+clients until the server saturates; after that only latency grows. The table
+marks each scenario's peak. `--out` also writes the results as JSON.
+
+`run` uses three datasets: one service with 10 experiments for every
+scenario, and with 2 and 50 experiments for the mix.
+
+### How long generating takes
 
 On a laptop (NVMe SSD, release build), one experiment:
 
