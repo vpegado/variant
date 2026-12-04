@@ -22,6 +22,7 @@ use tower_http::cors::{Any, CorsLayer};
 use crate::AppState;
 use crate::db::{self, Write};
 use crate::engine::{self, Reason};
+use crate::impressions::Impression;
 
 const MAX_UNIT_ID_LEN: usize = 256;
 const MAX_EVENTS: usize = 500;
@@ -214,6 +215,7 @@ async fn resolve(
 
     let now = db::now_ms();
     let mut writes = Vec::new();
+    let mut impressions = Vec::new();
     let mut assignments = BTreeMap::new();
     for config in selected {
         let decision = engine::decide(
@@ -233,10 +235,10 @@ async fn resolve(
                 });
             }
             if req.track_impressions {
-                writes.push(Write::Impression {
+                impressions.push(Impression {
                     variation_id: config.id,
                     variant_id: variant.id,
-                    unit_id: &req.unit_id,
+                    unit_id: req.unit_id.clone(),
                     at: now,
                 });
             }
@@ -254,7 +256,9 @@ async fn resolve(
             },
         );
     }
+    // Assignments now (stickiness and conversions need them), impressions batched.
     db::apply_writes(&state.db, &writes).await?;
+    state.impressions.record(&state.db, impressions).await?;
 
     Ok(Json(ResolveResponse {
         unit_id: req.unit_id.clone(),

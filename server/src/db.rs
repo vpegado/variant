@@ -344,23 +344,39 @@ pub async fn authenticate_api_key(db: &Db, key: &str) -> Result<Option<i64>> {
 }
 
 /// Like [`authenticate_api_key`], for a key the caller has already hashed (the edge).
+///
+/// Records when the key was last used, to the minute. That write happens at
+/// most once a minute per key and in the background: an UPDATE takes
+/// SQLite's write lock even when it changes nothing, so running one on every
+/// request would make every request wait for any write in progress.
 pub async fn service_for_key_hash(db: &Db, hash: &str) -> Result<Option<i64>> {
-    let service_id: Option<i64> = sqlx::query_scalar(
-        "SELECT service_id FROM api_keys WHERE key_hash = ?1 AND revoked_at IS NULL",
+    let row: Option<(i64, Option<i64>)> = sqlx::query_as(
+        "SELECT service_id, last_used_at FROM api_keys WHERE key_hash = ?1 AND revoked_at IS NULL",
     )
     .bind(hash)
     .fetch_optional(db)
     .await?;
-    if service_id.is_some() {
-        let now = now_ms();
-        sqlx::query("UPDATE api_keys SET last_used_at = ?1 WHERE key_hash = ?2 AND (last_used_at IS NULL OR last_used_at < ?3)")
+    let Some((service_id, last_used_at)) = row else {
+        return Ok(None);
+    };
+    let now = now_ms();
+    if last_used_at.is_none_or(|t| t < now - 60_000) {
+        let (db, hash) = (db.clone(), hash.to_owned());
+        tokio::spawn(async move {
+            let result = sqlx::query(
+                "UPDATE api_keys SET last_used_at = ?1 WHERE key_hash = ?2 AND (last_used_at IS NULL OR last_used_at < ?3)",
+            )
             .bind(now)
-            .bind(hash)
+            .bind(&hash)
             .bind(now - 60_000)
-            .execute(db)
-            .await?;
+            .execute(&db)
+            .await;
+            if let Err(e) = result {
+                tracing::warn!(error = %e, "recording when an API key was used");
+            }
+        });
     }
-    Ok(service_id)
+    Ok(Some(service_id))
 }
 
 // ---------------------------------------------------------------------------

@@ -164,6 +164,7 @@ async fn fixture() -> Fixture {
         cf_access: None,
         password_login: true,
         configs: Default::default(),
+        impressions: Default::default(),
     };
     Fixture {
         app: app(state),

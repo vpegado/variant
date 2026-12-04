@@ -3,7 +3,10 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
 use tower::ServiceExt;
+use variant_server::impressions::ImpressionBuffer;
 use variant_server::{AppState, app, db, seed, web};
 
 const KEY: &str = "vk_test_key_123";
@@ -22,6 +25,10 @@ impl Drop for TempDir {
 }
 
 async fn harness() -> Harness {
+    harness_with(Default::default()).await
+}
+
+async fn harness_with(impressions: Arc<ImpressionBuffer>) -> Harness {
     let dir = std::env::temp_dir().join(format!("variant-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let url = format!("sqlite://{}", dir.join("test.db").display());
@@ -35,6 +42,7 @@ async fn harness() -> Harness {
         cf_access: None,
         password_login: true,
         configs: Default::default(),
+        impressions,
     };
     Harness {
         app: app(state),
@@ -171,6 +179,65 @@ async fn resolve_sees_every_configuration_change() {
     let res = resolve(unit).await;
     assert!(res["assignments"].get("hero-headline").is_none(), "{res}");
     assert!(res["assignments"].get("cta-color").is_some());
+}
+
+#[tokio::test]
+async fn buffered_impressions_are_written_in_batches() {
+    let buffer = Arc::new(ImpressionBuffer::new(Duration::from_millis(50)));
+    let h = harness_with(buffer.clone()).await;
+    let impressions = "SELECT COUNT(*) FROM events WHERE kind = 'impression'";
+    for unit in ["b-1", "b-2", "b-3"] {
+        let (status, res) = api(
+            &h.app,
+            "/api/v1/resolve",
+            json!({ "unitId": unit, "attributes": { "device": "desktop" } }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+    }
+    // Assignments are written at once; impressions wait.
+    assert_eq!(count(&h.db, "SELECT COUNT(*) FROM assignments").await, 6);
+    assert_eq!(count(&h.db, impressions).await, 0);
+    assert_eq!(buffer.pending(), 6);
+    // The timer writes them.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(buffer.pending(), 0);
+    assert_eq!(count(&h.db, impressions).await, 6);
+    // A conversion right after resolve still finds the assignment.
+    let (_, res) = api(
+        &h.app,
+        "/api/v1/events",
+        json!({ "events": [{ "type": "conversion", "unitId": "b-1", "goal": "purchase" }] }),
+    )
+    .await;
+    assert_eq!(res["recorded"], 2, "{res}");
+}
+
+#[tokio::test]
+async fn buffered_impressions_of_a_deleted_variation_are_dropped_alone() {
+    // A long interval: nothing is written until flush.
+    let buffer = Arc::new(ImpressionBuffer::new(Duration::from_secs(3600)));
+    let h = harness_with(buffer.clone()).await;
+    api(
+        &h.app,
+        "/api/v1/resolve",
+        json!({ "unitId": "d-1", "attributes": { "device": "desktop" } }),
+    )
+    .await;
+    assert_eq!(buffer.pending(), 2);
+    sqlx::query("DELETE FROM variations WHERE key = 'cta-color'")
+        .execute(&h.db)
+        .await
+        .unwrap();
+    buffer.flush(&h.db).await;
+    assert_eq!(buffer.pending(), 0);
+    let kept: Vec<String> = sqlx::query_scalar(
+        "SELECT v.key FROM events e JOIN variations v ON v.id = e.variation_id WHERE e.kind = 'impression'",
+    )
+    .fetch_all(&h.db)
+    .await
+    .unwrap();
+    assert_eq!(kept, ["hero-headline"]);
 }
 
 #[tokio::test]

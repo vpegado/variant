@@ -45,6 +45,7 @@ async fn harness() -> Harness {
         cf_access: None,
         password_login: true,
         configs: Default::default(),
+        impressions: Default::default(),
     };
     Harness {
         app: app(state),

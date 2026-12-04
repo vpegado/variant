@@ -7,6 +7,7 @@ pub mod config_cache;
 pub mod db;
 pub mod edge;
 pub mod engine;
+pub mod impressions;
 pub mod manage;
 pub mod manage_api;
 pub mod mcp;
@@ -33,6 +34,8 @@ pub struct AppState {
     pub password_login: bool,
     /// Each service's resolve configuration, reloaded when it changes.
     pub configs: std::sync::Arc<config_cache::ConfigCache>,
+    /// Impressions from resolve, written in batches (written at once by default).
+    pub impressions: std::sync::Arc<impressions::ImpressionBuffer>,
 }
 
 pub fn app(state: AppState) -> Router {

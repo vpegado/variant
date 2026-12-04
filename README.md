@@ -69,6 +69,7 @@ any SQLite file (`sqlite3 variant.db ".backup backup.db"`).
 | `VARIANT_CF_ACCESS_TEAM` / `VARIANT_CF_ACCESS_AUD` | – | Sign dashboard users in with [Cloudflare Access](#signing-in-with-cloudflare-access): team name and the application's AUD tag |
 | `VARIANT_CF_ACCESS_CREATE_USERS` | `false`         | Create a dashboard user the first time someone Access lets in arrives |
 | `VARIANT_PASSWORD_LOGIN` | `true`                  | Allow email and password sign-in; `false` leaves only Cloudflare Access |
+| `VARIANT_IMPRESSION_FLUSH_MS` | `100`            | Write impressions from resolve in batches at this interval; `0` writes them in each request. A crash loses at most this window; a normal shutdown writes them first |
 | `RUST_LOG`               | `info`                  | Log filter |
 
 CLI: `variant serve` (default), `variant create-user --email … --password …
