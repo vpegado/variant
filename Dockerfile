@@ -10,6 +10,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo build --release --locked && cp target/release/variant /usr/local/bin/variant
 
 FROM debian:bookworm-slim
+# CA certificates: the server makes HTTPS requests (Cloudflare Access keys).
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 --home /data variant && mkdir -p /data && chown variant /data
 COPY --from=build /usr/local/bin/variant /usr/local/bin/variant
 USER variant

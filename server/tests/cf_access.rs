@@ -77,11 +77,9 @@ async fn harness(o: Options) -> Harness {
         secure_cookies: false,
         public_url: "http://localhost:8080".into(),
         edge_secret: None,
-        cf_access: Some(CfAccess::new(CfAccessConfig::new(
-            &team_url,
-            AUD,
-            o.create_users,
-        ))),
+        cf_access: Some(
+            CfAccess::new(CfAccessConfig::new(&team_url, AUD, o.create_users)).unwrap(),
+        ),
         password_login: o.password_login,
     };
     Harness {

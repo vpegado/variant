@@ -83,15 +83,22 @@ struct Claims {
 }
 
 impl CfAccess {
-    pub fn new(config: CfAccessConfig) -> Arc<Self> {
-        Arc::new(Self {
+    /// Fails when no HTTPS client can be built, e.g. without CA certificates.
+    pub fn new(config: CfAccessConfig) -> anyhow::Result<Arc<Self>> {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "Cloudflare Access needs HTTPS to fetch its keys, but no HTTPS client could be made \
+                     (are CA certificates installed, e.g. the ca-certificates package?): {e:?}"
+                )
+            })?;
+        Ok(Arc::new(Self {
             config,
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(5))
-                .build()
-                .expect("HTTP client"),
+            http,
             keys: RwLock::new(None),
-        })
+        }))
     }
 
     /// The email of the person Access signed in, from the request's token.

@@ -108,7 +108,7 @@ async fn main() -> anyhow::Result<()> {
                     let config =
                         web::cf_access::CfAccessConfig::new(&team, &aud, cf_access_create_users);
                     tracing::info!(team = %config.team_url, "dashboard sign-in through Cloudflare Access enabled");
-                    Some(web::cf_access::CfAccess::new(config))
+                    Some(web::cf_access::CfAccess::new(config)?)
                 }
                 _ => None,
             };
