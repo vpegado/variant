@@ -71,9 +71,11 @@ async fn serve() {
         .timeout(Duration::from_millis(800))
         .build()
         .expect("valid Variant configuration");
+    // The footer links here. Set it when VARIANT_URL is the edge rather than the server.
+    let dashboard_url = std::env::var("DASHBOARD_URL").unwrap_or_else(|_| url.clone());
     let state = AppState {
         variant: variant.clone(),
-        dashboard_url: url,
+        dashboard_url: dashboard_url.trim_end_matches('/').to_owned(),
     };
 
     let app = Router::new()

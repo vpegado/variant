@@ -55,3 +55,7 @@ result move in the dashboard.
 | `VARIANT_URL` | `http://localhost:8080` | Variant server (from `.env`) |
 | `VARIANT_API_KEY` | – | Service API key (from `.env`) |
 | `LANDING_BIND` | `0.0.0.0:3001` | Where the page listens |
+| `DASHBOARD_URL` | `VARIANT_URL` | Where the footer's dashboard link goes; set it when `VARIANT_URL` is the [edge](../../edge) |
+
+To run it in Docker, build from the repository root:
+`docker build -f examples/rust-landing/Dockerfile -t variant-landing .`
