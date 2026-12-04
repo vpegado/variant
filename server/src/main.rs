@@ -43,6 +43,19 @@ struct ServeArgs {
     /// Enables the /api/v1/edge endpoints.
     #[arg(long, env = "VARIANT_EDGE_SECRET", hide_env_values = true)]
     edge_secret: Option<String>,
+    /// Cloudflare Access team for dashboard sign-in: a name ("acme" for
+    /// acme.cloudflareaccess.com), domain or URL. Needs --cf-access-aud.
+    #[arg(long, env = "VARIANT_CF_ACCESS_TEAM", requires = "cf_access_aud")]
+    cf_access_team: Option<String>,
+    /// Audience (AUD) tag of the Access application in front of the dashboard.
+    #[arg(long, env = "VARIANT_CF_ACCESS_AUD", requires = "cf_access_team")]
+    cf_access_aud: Option<String>,
+    /// Create a dashboard user the first time someone Access lets in signs in.
+    #[arg(long, env = "VARIANT_CF_ACCESS_CREATE_USERS", default_value_t = false)]
+    cf_access_create_users: bool,
+    /// Allow signing in with email and password (turn off to use only Cloudflare Access).
+    #[arg(long, env = "VARIANT_PASSWORD_LOGIN", default_value_t = true, action = clap::ArgAction::Set)]
+    password_login: bool,
 }
 
 #[derive(Subcommand)]
@@ -85,7 +98,24 @@ async fn main() -> anyhow::Result<()> {
                 admin_email,
                 admin_password,
                 edge_secret,
+                cf_access_team,
+                cf_access_aud,
+                cf_access_create_users,
+                password_login,
             } = cli.serve;
+            let cf_access = match (cf_access_team, cf_access_aud) {
+                (Some(team), Some(aud)) if !team.trim().is_empty() && !aud.trim().is_empty() => {
+                    let config =
+                        web::cf_access::CfAccessConfig::new(&team, &aud, cf_access_create_users);
+                    tracing::info!(team = %config.team_url, "dashboard sign-in through Cloudflare Access enabled");
+                    Some(web::cf_access::CfAccess::new(config))
+                }
+                _ => None,
+            };
+            anyhow::ensure!(
+                password_login || cf_access.is_some(),
+                "VARIANT_PASSWORD_LOGIN=false needs Cloudflare Access (VARIANT_CF_ACCESS_TEAM and VARIANT_CF_ACCESS_AUD), or nobody could sign in"
+            );
             let edge_secret = edge_secret.filter(|s| !s.trim().is_empty());
             if let Some(s) = &edge_secret {
                 anyhow::ensure!(
@@ -112,6 +142,8 @@ async fn main() -> anyhow::Result<()> {
                 secure_cookies,
                 public_url: public_url.trim_end_matches('/').to_owned(),
                 edge_secret: edge_secret.map(|s| s.trim().to_owned()),
+                cf_access,
+                password_login,
             };
             let listener = tokio::net::TcpListener::bind(&bind)
                 .await

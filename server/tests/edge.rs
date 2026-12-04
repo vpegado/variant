@@ -36,6 +36,8 @@ async fn harness(edge_secret: Option<&str>) -> Harness {
         secure_cookies: false,
         public_url: "http://localhost:8080".into(),
         edge_secret: edge_secret.map(str::to_owned),
+        cf_access: None,
+        password_login: true,
     };
     Harness {
         app: app(state),

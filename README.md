@@ -65,6 +65,9 @@ any SQLite file (`sqlite3 variant.db ".backup backup.db"`).
 | `VARIANT_ADMIN_EMAIL` / `VARIANT_ADMIN_PASSWORD` | – | Creates the first user when no users exist |
 | `VARIANT_SECURE_COOKIES` | `false`                 | Set `true` behind HTTPS |
 | `VARIANT_EDGE_SECRET`    | –                       | Shared secret for the [Cloudflare edge](#cloudflare-edge), at least 32 characters; enables `/api/v1/edge/*` |
+| `VARIANT_CF_ACCESS_TEAM` / `VARIANT_CF_ACCESS_AUD` | – | Sign dashboard users in with [Cloudflare Access](#signing-in-with-cloudflare-access): team name and the application's AUD tag |
+| `VARIANT_CF_ACCESS_CREATE_USERS` | `false`         | Create a dashboard user the first time someone Access lets in arrives |
+| `VARIANT_PASSWORD_LOGIN` | `true`                  | Allow email and password sign-in; `false` leaves only Cloudflare Access |
 | `RUST_LOG`               | `info`                  | Log filter |
 
 CLI: `variant serve` (default), `variant create-user --email … --password …`
@@ -410,6 +413,32 @@ cd edge && npm install && npm test
 cd examples/nextjs-shop && npm run build
 ```
 
+### Signing in with Cloudflare Access
+
+The dashboard can let [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/applications/)
+sign people in (Google, GitHub, one-time email codes, your identity provider)
+instead of, or as well as, its own passwords.
+
+1. In Cloudflare Zero Trust, add a self-hosted Access application for
+   `variant.example.com/dash` with a policy saying who may in. Protect only
+   `/dash`: apps, the edge and agents call `/api` and `/mcp` with their own
+   keys and tokens.
+2. Copy the application's **Application Audience (AUD) tag** and your team
+   name (`<team>.cloudflareaccess.com`), and set `VARIANT_CF_ACCESS_TEAM` and
+   `VARIANT_CF_ACCESS_AUD`.
+
+Access adds a signed token to each request it lets through
+(`Cf-Access-Jwt-Assertion`). Variant checks its signature against the team's
+public keys, its audience, issuer and expiry, and signs in the dashboard user
+with the token's email. Someone Access lets in without a Variant user sees who
+they are signed in as and how to get an account, unless
+`VARIANT_CF_ACCESS_CREATE_USERS=true`, which creates the user (without a
+password). Signing out of the dashboard also signs out of Access.
+
+With `VARIANT_PASSWORD_LOGIN=false` the password form is gone and existing
+password sessions stop working, so Access is the only way in. Keep passwords
+on if the server can also be reached without going through Cloudflare.
+
 ### Security notes
 
 - API keys are shown once and stored as SHA-256 hashes; they can be revoked
@@ -424,5 +453,9 @@ cd examples/nextjs-shop && npm run build
   it read any service's configuration and record events for it. Keep it as
   secret as a database password. Without it set, the edge endpoints do not
   exist. The edge sends only SHA-256 hashes of API keys.
+- Cloudflare Access tokens are verified, not trusted: a request that bypasses
+  Cloudflare cannot forge one. Only RS256 tokens for the configured audience
+  and team are accepted; the team's keys are cached for an hour and refetched
+  early (at most every 30 seconds) for an unknown key id.
 - Every dashboard user can manage every organization, and so can their tokens.
   Per-organization roles are not implemented yet.

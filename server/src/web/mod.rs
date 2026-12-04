@@ -1,6 +1,7 @@
 //! Self-serve dashboard: server-rendered HTML driven by htmx 4.
 
 pub mod auth;
+pub mod cf_access;
 mod chart;
 mod hierarchy;
 mod highlight;
@@ -144,6 +145,9 @@ pub enum WebError {
     Db(#[from] sqlx::Error),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+    /// A dependency is down; the message is shown to the user.
+    #[error("{0}")]
+    Unavailable(String),
 }
 
 impl IntoResponse for WebError {
@@ -153,6 +157,7 @@ impl IntoResponse for WebError {
                 StatusCode::NOT_FOUND,
                 "That page does not exist (any more).",
             ),
+            WebError::Unavailable(message) => (StatusCode::SERVICE_UNAVAILABLE, message.as_str()),
             other => {
                 tracing::error!(error = %other, "dashboard request failed");
                 (

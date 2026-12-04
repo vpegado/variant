@@ -25,6 +25,10 @@ pub struct AppState {
     pub public_url: String,
     /// Shared secret of the edge (edge/); the edge endpoints exist only when set.
     pub edge_secret: Option<String>,
+    /// Sign dashboard users in with Cloudflare Access.
+    pub cf_access: Option<std::sync::Arc<web::cf_access::CfAccess>>,
+    /// Allow signing in with email and password.
+    pub password_login: bool,
 }
 
 pub fn app(state: AppState) -> Router {

@@ -15,6 +15,7 @@ use axum_extra::extract::cookie::{Cookie, SameSite};
 use maud::html;
 use serde::Deserialize;
 
+use super::cf_access::{AccessError, CfAccess};
 use super::{WebError, ui};
 use crate::AppState;
 use crate::db::{self, User};
@@ -24,6 +25,77 @@ const SESSION_TTL: Duration = Duration::from_secs(60 * 60 * 24 * 14);
 
 #[derive(Clone)]
 pub struct CurrentUser(pub User);
+
+/// How the current user signed in: signing out of Access is different.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SignedInVia {
+    Password,
+    CloudflareAccess,
+}
+
+/// Stored for users created from Cloudflare Access: matches no password,
+/// so they can only sign in through Access (until `variant create-user` sets one).
+const NO_PASSWORD: &str = "!cloudflare-access";
+
+/// Who Cloudflare Access signed in, if anyone: `Ok(None)` when the request
+/// has no valid token.
+async fn access_user(
+    state: &AppState,
+    access: &CfAccess,
+    headers: &HeaderMap,
+) -> Result<Option<AccessSignIn>, WebError> {
+    let email = match access.email(headers).await {
+        Ok(email) => email,
+        Err(AccessError::Missing) => return Ok(None),
+        Err(e @ AccessError::Invalid(_)) => {
+            tracing::warn!(error = %e, "ignoring Cloudflare Access token");
+            return Ok(None);
+        }
+        Err(e @ AccessError::Keys(_)) => {
+            tracing::error!(error = %e, "cannot verify Cloudflare Access sign-in");
+            return Err(WebError::Unavailable(
+                "Signing in through Cloudflare Access is unavailable: the server cannot reach Cloudflare to check the sign-in.".into(),
+            ));
+        }
+    };
+    if let Some(user) = db::find_user_by_email(&state.db, &email).await? {
+        return Ok(Some(AccessSignIn::User(user)));
+    }
+    if !access.config.create_users {
+        return Ok(Some(AccessSignIn::NoAccount(email)));
+    }
+    db::upsert_user(&state.db, &email, NO_PASSWORD).await?;
+    tracing::info!(%email, "created dashboard user from Cloudflare Access");
+    Ok(db::find_user_by_email(&state.db, &email)
+        .await?
+        .map(AccessSignIn::User))
+}
+
+enum AccessSignIn {
+    User(User),
+    /// Access let them in, but there is no Variant user with that email.
+    NoAccount(String),
+}
+
+fn no_account_page(email: &str) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        ui::page(
+            "No access",
+            None,
+            &[],
+            html! {
+                section.card.login {
+                    h1 { "No Variant account" }
+                    p { "Cloudflare signed you in as " strong { (email) } ", but there is no Variant user with that email." }
+                    p.muted { "An administrator can add you with " code { "variant create-user --email " (email) } ", or let Cloudflare Access create users with " code { "VARIANT_CF_ACCESS_CREATE_USERS=true" } "." }
+                    p { a href="/cdn-cgi/access/logout" { "Sign out of Cloudflare Access" } }
+                }
+            },
+        ),
+    )
+        .into_response()
+}
 
 pub fn hash_password(password: &str) -> anyhow::Result<String> {
     Argon2::default()
@@ -52,10 +124,24 @@ pub async fn require_user(
     mut req: Request,
     next: Next,
 ) -> Result<Response, WebError> {
-    let user = match jar.get(COOKIE) {
-        Some(c) => db::session_user(&state.db, c.value()).await?,
-        None => None,
-    };
+    let mut user = None;
+    let mut via = SignedInVia::Password;
+    if let Some(access) = &state.cf_access {
+        match access_user(&state, access, req.headers()).await? {
+            Some(AccessSignIn::User(u)) => {
+                user = Some(u);
+                via = SignedInVia::CloudflareAccess;
+            }
+            Some(AccessSignIn::NoAccount(email)) => return Ok(no_account_page(&email)),
+            None => {}
+        }
+    }
+    if user.is_none()
+        && state.password_login
+        && let Some(c) = jar.get(COOKIE)
+    {
+        user = db::session_user(&state.db, c.value()).await?;
+    }
     let Some(user) = user else {
         return Ok(if is_htmx(req.headers()) {
             ([("HX-Redirect", "/dash/login")], StatusCode::UNAUTHORIZED).into_response()
@@ -71,14 +157,26 @@ pub async fn require_user(
             .into_response());
     }
     req.extensions_mut().insert(CurrentUser(user));
+    req.extensions_mut().insert(via);
     Ok(next.run(req).await)
 }
 
-pub async fn login_page() -> maud::Markup {
-    login_form(None, "")
+pub async fn login_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, WebError> {
+    // Already signed in by Cloudflare Access: straight to the dashboard.
+    if let Some(access) = &state.cf_access {
+        match access_user(&state, access, &headers).await? {
+            Some(AccessSignIn::User(_)) => return Ok(Redirect::to("/dash").into_response()),
+            Some(AccessSignIn::NoAccount(email)) => return Ok(no_account_page(&email)),
+            None => {}
+        }
+    }
+    Ok(login_form(&state, None, "").into_response())
 }
 
-fn login_form(error: Option<&str>, email: &str) -> maud::Markup {
+fn login_form(state: &AppState, error: Option<&str>, email: &str) -> maud::Markup {
     ui::page(
         "Sign in",
         None,
@@ -87,10 +185,18 @@ fn login_form(error: Option<&str>, email: &str) -> maud::Markup {
             section.card.login {
                 h1 { "Sign in to Variant" }
                 (ui::error_box(error))
-                form method="post" action="/dash/login" {
-                    label { "Email" input type="email" name="email" value=(email) required autofocus autocomplete="username"; }
-                    label { "Password" input type="password" name="password" required autocomplete="current-password"; }
-                    button.primary type="submit" { "Sign in" }
+                @if state.password_login {
+                    form method="post" action="/dash/login" {
+                        label { "Email" input type="email" name="email" value=(email) required autofocus autocomplete="username"; }
+                        label { "Password" input type="password" name="password" required autocomplete="current-password"; }
+                        button.primary type="submit" { "Sign in" }
+                    }
+                } @else {
+                    p { "This dashboard signs people in with Cloudflare Access." }
+                    p.muted { "If you are not asked to sign in, open it at its public address rather than directly." }
+                }
+                @if state.cf_access.is_some() && state.password_login {
+                    p.muted.small { "Opened through Cloudflare Access, you are signed in automatically." }
                 }
             }
         },
@@ -108,6 +214,9 @@ pub async fn login(
     jar: CookieJar,
     Form(form): Form<LoginForm>,
 ) -> Result<Response, WebError> {
+    if !state.password_login {
+        return Ok((StatusCode::FORBIDDEN, login_form(&state, None, "")).into_response());
+    }
     let email = form.email.trim();
     let user = db::find_user_by_email(&state.db, email).await?;
     let ok = match &user {
@@ -121,7 +230,7 @@ pub async fn login(
     let Some(user) = user.filter(|_| ok) else {
         return Ok((
             StatusCode::UNAUTHORIZED,
-            login_form(Some("Wrong email or password."), email),
+            login_form(&state, Some("Wrong email or password."), email),
         )
             .into_response());
     };
@@ -136,12 +245,21 @@ pub async fn login(
     Ok((jar.add(cookie), Redirect::to("/dash")).into_response())
 }
 
-pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> Result<Response, WebError> {
+pub async fn logout(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    via: Option<axum::Extension<SignedInVia>>,
+) -> Result<Response, WebError> {
     if let Some(c) = jar.get(COOKIE) {
         db::delete_session(&state.db, c.value()).await?;
     }
     let jar = jar.remove(Cookie::build(COOKIE).path("/"));
-    Ok((jar, [("HX-Redirect", "/dash/login")], StatusCode::OK).into_response())
+    // Signed in by Access: end that session too, or Access signs them straight back in.
+    let to = match via.map(|v| v.0) {
+        Some(SignedInVia::CloudflareAccess) => "/cdn-cgi/access/logout",
+        _ => "/dash/login",
+    };
+    Ok((jar, [("HX-Redirect", to)], StatusCode::OK).into_response())
 }
 
 fn time_duration(d: Duration) -> time::Duration {
