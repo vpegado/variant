@@ -20,6 +20,7 @@ Organization ─┬─ Team ─┬─ Service ─┬─ API keys
 | `clients/typescript/`    | `@variant/client`, the TypeScript client (no runtime dependencies) |
 | `clients/rust/`          | `variant-client`, the Rust client (async, Tokio + reqwest)     |
 | `edge/`                  | The app-facing API on Cloudflare Workers, one SQLite Durable Object per service |
+| `bench/`                 | Capacity benchmarks: a generator for large test databases (load scripts to follow) |
 | `examples/nextjs-shop/`  | Next.js 16 reference shop that uses the client and service      |
 | `examples/rust-landing/` | Variant's marketing page in Rust and htmx, A/B testing itself with the Rust client |
 

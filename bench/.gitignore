@@ -1,0 +1,3 @@
+target/
+# Generated databases and their manifests.
+data/

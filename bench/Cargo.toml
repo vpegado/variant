@@ -1,0 +1,21 @@
+[package]
+name = "variant-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Capacity benchmarks for Variant: a data generator and load scripts (issue #8)"
+
+[[bin]]
+name = "variant-bench"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+variant-server = { path = "../server" }
+
+[profile.release]
+debug = false

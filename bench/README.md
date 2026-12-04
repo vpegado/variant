@@ -1,0 +1,75 @@
+# Capacity benchmarks
+
+Tools for measuring how much traffic a Variant server handles and how its
+database grows ([issue #8](https://github.com/vpegado/variant/issues/8)).
+So far: the data generator. Load scripts follow.
+
+## Data generator
+
+`variant-bench generate` creates a new database filled with data shaped like
+real traffic:
+
+- organization `bench`, team `load`;
+- `--services` services, each with an API key and the context parameters
+  `country` and `plan`;
+- `--variations` running experiments per service, each with `--variants`
+  variants, control included;
+- per experiment, `--events` events spread over `--days` days. Impressions
+  come from the experiment's exposed units, about three per unit, and each
+  exposed unit has a sticky assignment. Conversions are `purchase` (with a
+  value) and `signup`. Treatments convert a little better than control, so
+  results look real.
+
+It uses the server's own migrations, so the database is exactly what
+`variant serve` makes. The same `--seed` gives the same data.
+
+```sh
+cd bench
+cargo build --release
+./target/release/variant-bench generate --db data/1m.db --events 1M --variations 1
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--db` | – | Database file to create; refuses to replace one without `--force` |
+| `--services` | 1 | Services |
+| `--variations` | 10 | Running experiments per service |
+| `--variants` | 3 | Variants per experiment, control included |
+| `--events` | 100k | Events per experiment: `10k`, `1M`, `50M`… |
+| `--units` | 100k | Distinct units per service; an experiment exposes up to this many |
+| `--conversion-rate` | 0.08 | Share of exposed units that convert |
+| `--days` | 30 | Days the events span, ending now |
+| `--seed` | 1 | Random seed |
+
+Next to the database it writes `<db>.manifest.json`, which the load scripts
+read:
+
+- each service's id, path and API key, and its experiments' ids, keys and
+  sizes;
+- the dashboard login (`bench@example.com` and a generated password);
+- `returningUnitsPerService`: units `u<service>-0` up to that number are in
+  every experiment of their service, so use them as returning units. Any
+  other unit id is a new unit;
+- totals: events, assignments, bytes on disk, and how long generating took.
+
+The API keys and password only open the generated database. `data/` is git-ignored.
+
+To look at the data, serve it on a spare port:
+
+```sh
+VARIANT_DATABASE_URL=sqlite://$PWD/data/1m.db VARIANT_BIND=127.0.0.1:8181 \
+  ../server/target/release/variant
+```
+
+### How long it takes
+
+On a laptop (NVMe SSD, release build), one experiment:
+
+| Events | Time | Of which indexes | Size on disk |
+|---|---|---|---|
+| 10k | 0.1 s | – | 3 MB |
+| 1M | 2.2 s | 1.2 s | 85 MB |
+| 10M | 26 s | 17 s | 877 MB |
+
+Rows are bulk-inserted with the event indexes dropped, then the indexes are
+rebuilt. About 88 MB per million events, indexes included.
