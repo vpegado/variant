@@ -102,6 +102,8 @@ pub async fn run(mut a: Args) -> anyhow::Result<()> {
     );
 
     let started = Instant::now();
+    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M").to_string();
+    let base = a.results.join(format!("{}-{stamp}", a.label));
     let mut all = Vec::new();
     for d in &DATASETS {
         let db = a.data.join(format!("{}.db", d.name));
@@ -135,7 +137,8 @@ pub async fn run(mut a: Args) -> anyhow::Result<()> {
         let port = free_port()?;
         let url = format!("http://127.0.0.1:{port}");
         eprintln!("{}: server on {url}", d.name);
-        let server = Server::start(&a.server, &copy, port)?;
+        let log = PathBuf::from(format!("{}-{}.server.log", base.display(), d.name));
+        let server = Server::start(&a.server, &copy, port, &log)?;
         server.wait_ready(&url).await?;
         let scenarios = load::parse_scenarios(
             &d.scenarios
@@ -153,8 +156,6 @@ pub async fn run(mut a: Args) -> anyhow::Result<()> {
         }
     }
 
-    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M").to_string();
-    let base = a.results.join(format!("{}-{stamp}", a.label));
     let md = report(&a, &machine, &all);
     std::fs::write(base.with_extension("md"), &md)?;
     std::fs::write(
@@ -167,7 +168,7 @@ pub async fn run(mut a: Args) -> anyhow::Result<()> {
     )?;
     println!("{md}");
     eprintln!(
-        "Done in {:.0} s. Results: {}.md and .json",
+        "Done in {:.0} s. Results: {}.md and .json, server logs: *.server.log",
         started.elapsed().as_secs_f64(),
         base.display()
     );
@@ -282,8 +283,11 @@ fn remove_db(db: &Path) {
 struct Server(Child);
 
 impl Server {
-    fn start(binary: &Path, db: &Path, port: u16) -> anyhow::Result<Self> {
+    /// Its warnings and errors go to `log`, to explain failed requests.
+    fn start(binary: &Path, db: &Path, port: u16, log: &Path) -> anyhow::Result<Self> {
         let db = std::fs::canonicalize(db)?;
+        let log =
+            std::fs::File::create(log).with_context(|| format!("creating {}", log.display()))?;
         let child = Command::new(binary)
             .env("VARIANT_DATABASE_URL", format!("sqlite://{}", db.display()))
             .env("VARIANT_BIND", format!("127.0.0.1:{port}"))
@@ -292,8 +296,9 @@ impl Server {
             .env_remove("VARIANT_EDGE_SECRET")
             .env_remove("VARIANT_CF_ACCESS_TEAM")
             .env_remove("VARIANT_CF_ACCESS_AUD")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            // The log goes to stdout; panics to stderr.
+            .stdout(log.try_clone()?)
+            .stderr(log)
             .spawn()
             .with_context(|| format!("starting {}", binary.display()))?;
         Ok(Self(child))
