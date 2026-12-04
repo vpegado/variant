@@ -44,6 +44,7 @@ async fn harness() -> Harness {
         edge_secret: None,
         cf_access: None,
         password_login: true,
+        configs: Default::default(),
     };
     Harness {
         app: app(state),

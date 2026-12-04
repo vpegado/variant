@@ -3,6 +3,7 @@
 pub mod access;
 pub mod api;
 pub mod codegen;
+pub mod config_cache;
 pub mod db;
 pub mod edge;
 pub mod engine;
@@ -30,6 +31,8 @@ pub struct AppState {
     pub cf_access: Option<std::sync::Arc<web::cf_access::CfAccess>>,
     /// Allow signing in with email and password.
     pub password_login: bool,
+    /// Each service's resolve configuration, reloaded when it changes.
+    pub configs: std::sync::Arc<config_cache::ConfigCache>,
 }
 
 pub fn app(state: AppState) -> Router {

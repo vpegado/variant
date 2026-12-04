@@ -34,6 +34,7 @@ async fn harness() -> Harness {
         edge_secret: None,
         cf_access: None,
         password_login: true,
+        configs: Default::default(),
     };
     Harness {
         app: app(state),
@@ -106,6 +107,70 @@ async fn resolve_is_sticky_and_tracks_impressions() {
         4
     );
     assert_eq!(count(&h.db, "SELECT COUNT(*) FROM assignments").await, 2);
+}
+
+/// Resolve caches each service's configuration; every kind of change, made
+/// by any writer (here plain SQL), must show on the next resolve.
+#[tokio::test]
+async fn resolve_sees_every_configuration_change() {
+    let h = harness().await;
+    let resolve = |body: Value| {
+        let app = h.app.clone();
+        async move { api(&app, "/api/v1/resolve", body).await.1 }
+    };
+    let exec = |sql: &'static str| {
+        let db = h.db.clone();
+        async move { sqlx::query(sql).execute(&db).await.unwrap() }
+    };
+    let unit =
+        json!({ "unitId": "cache-1", "attributes": { "device": "desktop", "tier": "gold" } });
+    let first = resolve(unit.clone()).await;
+    assert_eq!(first["assignments"]["hero-headline"]["reason"], "bucketed");
+    assert!(first["warnings"].as_array().unwrap().is_empty(), "{first}");
+
+    // A variant's payload.
+    exec(
+        "UPDATE variants SET payload = json_set(payload, '$.headline', 'Changed')
+          WHERE variation_id = (SELECT id FROM variations WHERE key = 'hero-headline')",
+    )
+    .await;
+    let res = resolve(unit.clone()).await;
+    assert_eq!(
+        res["assignments"]["hero-headline"]["payload"]["headline"],
+        "Changed"
+    );
+
+    // An override.
+    exec("INSERT INTO overrides (variation_id, attribute, value, variant_id)
+          SELECT v.id, 'tier', 'gold', x.id FROM variations v JOIN variants x ON x.variation_id = v.id
+          WHERE v.key = 'cta-color' AND x.is_control = 1").await;
+    let res = resolve(unit.clone()).await;
+    assert_eq!(res["assignments"]["cta-color"]["reason"], "override");
+
+    // A context parameter, added and removed.
+    exec(
+        "INSERT INTO context_params (service_id, key, kind, description)
+          SELECT service_id, 'tier', 'number', '' FROM variations WHERE key = 'cta-color'",
+    )
+    .await;
+    let res = resolve(unit.clone()).await;
+    assert_eq!(res["warnings"][0], "attribute \"tier\" should be a number");
+    exec("DELETE FROM context_params WHERE key = 'tier'").await;
+    assert!(
+        resolve(unit.clone()).await["warnings"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // The variation's status, then the variation itself.
+    exec("UPDATE variations SET status = 'paused' WHERE key = 'hero-headline'").await;
+    let res = resolve(unit.clone()).await;
+    assert_eq!(res["assignments"]["hero-headline"]["reason"], "not_running");
+    exec("DELETE FROM variations WHERE key = 'hero-headline'").await;
+    let res = resolve(unit).await;
+    assert!(res["assignments"].get("hero-headline").is_none(), "{res}");
+    assert!(res["assignments"].get("cta-color").is_some());
 }
 
 #[tokio::test]

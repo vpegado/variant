@@ -148,6 +148,7 @@ async fn main() -> anyhow::Result<()> {
                 edge_secret: edge_secret.map(|s| s.trim().to_owned()),
                 cf_access,
                 password_login,
+                configs: Default::default(),
             };
             let listener = tokio::net::TcpListener::bind(&bind)
                 .await

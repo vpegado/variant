@@ -887,45 +887,56 @@ pub enum Write<'a> {
     },
 }
 
-/// Apply assignment and event writes in one transaction.
+/// Rows per multi-row INSERT: 7 columns × 500 stays far below SQLite's
+/// limit of 32766 bound parameters.
+const ROWS_PER_INSERT: usize = 500;
+
+/// Apply assignment and event writes in one transaction, with one multi-row
+/// INSERT per table (per 500 rows) rather than a statement per row.
 pub async fn apply_writes(db: &Db, writes: &[Write<'_>]) -> Result<()> {
     if writes.is_empty() {
         return Ok(());
     }
-    let mut tx = db.begin().await?;
-    for w in writes {
-        match *w {
+    let assigned_at = now_ms();
+    let assignments: Vec<(i64, i64, &str)> = writes
+        .iter()
+        .filter_map(|w| match *w {
             Write::Assign {
                 variation_id,
                 variant_id,
                 unit_id,
-            } => {
-                sqlx::query(
-                    "INSERT OR IGNORE INTO assignments (variation_id, unit_id, variant_id, assigned_at) VALUES (?1, ?2, ?3, ?4)",
-                )
-                .bind(variation_id)
-                .bind(unit_id)
-                .bind(variant_id)
-                .bind(now_ms())
-                .execute(&mut *tx)
-                .await?;
-            }
+            } => Some((variation_id, variant_id, unit_id)),
+            _ => None,
+        })
+        .collect();
+    // (variation, variant, unit, kind, goal, value, at)
+    type EventRow<'a> = (
+        i64,
+        i64,
+        &'a str,
+        &'static str,
+        Option<&'a str>,
+        Option<f64>,
+        i64,
+    );
+    let events: Vec<EventRow> = writes
+        .iter()
+        .filter_map(|w| match *w {
+            Write::Assign { .. } => None,
             Write::Impression {
                 variation_id,
                 variant_id,
                 unit_id,
                 at,
-            } => {
-                sqlx::query(
-                    "INSERT INTO events (variation_id, variant_id, unit_id, kind, created_at) VALUES (?1, ?2, ?3, 'impression', ?4)",
-                )
-                .bind(variation_id)
-                .bind(variant_id)
-                .bind(unit_id)
-                .bind(at)
-                .execute(&mut *tx)
-                .await?;
-            }
+            } => Some((
+                variation_id,
+                variant_id,
+                unit_id,
+                "impression",
+                None,
+                None,
+                at,
+            )),
             Write::Conversion {
                 variation_id,
                 variant_id,
@@ -933,21 +944,51 @@ pub async fn apply_writes(db: &Db, writes: &[Write<'_>]) -> Result<()> {
                 goal,
                 value,
                 at,
-            } => {
-                sqlx::query(
-                    "INSERT INTO events (variation_id, variant_id, unit_id, kind, goal, value, created_at)
-                     VALUES (?1, ?2, ?3, 'conversion', ?4, ?5, ?6)",
-                )
+            } => Some((
+                variation_id,
+                variant_id,
+                unit_id,
+                "conversion",
+                Some(goal),
+                value,
+                at,
+            )),
+        })
+        .collect();
+
+    let mut tx = db.begin().await?;
+    for chunk in assignments.chunks(ROWS_PER_INSERT) {
+        let sql = format!(
+            "INSERT OR IGNORE INTO assignments (variation_id, unit_id, variant_id, assigned_at) VALUES {}",
+            vec!["(?, ?, ?, ?)"; chunk.len()].join(", ")
+        );
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        for &(variation_id, variant_id, unit_id) in chunk {
+            q = q
+                .bind(variation_id)
+                .bind(unit_id)
+                .bind(variant_id)
+                .bind(assigned_at);
+        }
+        q.execute(&mut *tx).await?;
+    }
+    for chunk in events.chunks(ROWS_PER_INSERT) {
+        let sql = format!(
+            "INSERT INTO events (variation_id, variant_id, unit_id, kind, goal, value, created_at) VALUES {}",
+            vec!["(?, ?, ?, ?, ?, ?, ?)"; chunk.len()].join(", ")
+        );
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        for &(variation_id, variant_id, unit_id, kind, goal, value, at) in chunk {
+            q = q
                 .bind(variation_id)
                 .bind(variant_id)
                 .bind(unit_id)
+                .bind(kind)
                 .bind(goal)
                 .bind(value)
-                .bind(at)
-                .execute(&mut *tx)
-                .await?;
-            }
+                .bind(at);
         }
+        q.execute(&mut *tx).await?;
     }
     tx.commit().await
 }

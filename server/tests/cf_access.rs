@@ -81,6 +81,7 @@ async fn harness(o: Options) -> Harness {
             CfAccess::new(CfAccessConfig::new(&team_url, AUD, o.create_users)).unwrap(),
         ),
         password_login: o.password_login,
+        configs: Default::default(),
     };
     Harness {
         app: app(state),

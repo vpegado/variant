@@ -163,6 +163,7 @@ async fn fixture() -> Fixture {
         edge_secret: None,
         cf_access: None,
         password_login: true,
+        configs: Default::default(),
     };
     Fixture {
         app: app(state),

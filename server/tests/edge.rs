@@ -38,6 +38,7 @@ async fn harness(edge_secret: Option<&str>) -> Harness {
         edge_secret: edge_secret.map(str::to_owned),
         cf_access: None,
         password_login: true,
+        configs: Default::default(),
     };
     Harness {
         app: app(state),

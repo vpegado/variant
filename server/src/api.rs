@@ -177,13 +177,13 @@ async fn resolve(
     check_unit_id(&req.unit_id).map_err(ApiError::bad_request)?;
 
     let mut warnings = Vec::new();
-    let configs = db::load_service_config(&state.db, service_id).await?;
+    let config = state.configs.get(&state.db, service_id).await?;
     let selected: Vec<_> = match &req.variations {
-        None => configs.iter().collect(),
+        None => config.variations.iter().collect(),
         Some(keys) => keys
             .iter()
             .filter_map(|k| {
-                let found = configs.iter().find(|c| &c.key == k);
+                let found = config.variations.iter().find(|c| &c.key == k);
                 if found.is_none() {
                     warnings.push(format!("unknown variation \"{k}\""));
                 }
@@ -193,7 +193,7 @@ async fn resolve(
     };
 
     // Type-check attributes against the declared context parameters.
-    for p in db::list_context_params(&state.db, service_id).await? {
+    for p in &config.context_params {
         if let Some(v) = req.attributes.get(&p.key).filter(|v| !v.is_null()) {
             let ok = match p.kind.as_str() {
                 "number" => v.is_number(),
@@ -435,8 +435,9 @@ async fn list_variations(
     State(state): State<AppState>,
     ServiceAuth(service_id): ServiceAuth,
 ) -> Result<Json<Value>, ApiError> {
-    let configs = db::load_service_config(&state.db, service_id).await?;
-    let list: Vec<Value> = configs
+    let config = state.configs.get(&state.db, service_id).await?;
+    let list: Vec<Value> = config
+        .variations
         .iter()
         .map(|c| {
             json!({
