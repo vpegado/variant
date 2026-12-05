@@ -167,7 +167,36 @@ async fn run() -> Result<(), String> {
         variation["dashboardUrl"].as_str().unwrap_or(&url)
     );
 
-    // 4. The app's configuration.
+    // 4. What the page records as user journeys, and a funnel over it.
+    api.call(
+        Method::POST,
+        &format!("/services/{service_ref}/journeys/catalog"),
+        Some(json!({ "entries": [
+            { "kind": "route", "name": "/", "description": "The landing page" },
+            { "kind": "interaction", "name": "code_tab", "description": "Opened a code sample",
+              "properties": { "lang": { "type": "enum", "values": ["rust", "ts"] } } },
+            { "kind": "outcome", "name": "signup", "description": "Joined the list", "codes": ["invalid_email"] }
+        ] })),
+    )
+    .await
+    .map_err(|(_, e)| format!("declaring the journey catalog: {e}"))?;
+    api.call(
+        Method::PUT,
+        &format!("/services/{service_ref}/funnels/signup"),
+        Some(json!({
+            "name": "Signup",
+            "description": "From the page to a successful signup",
+            "steps": [
+                { "kind": "navigation", "name": "/" },
+                { "kind": "outcome", "name": "signup", "status": "success" }
+            ]
+        })),
+    )
+    .await
+    .map_err(|(_, e)| format!("creating the signup funnel: {e}"))?;
+    println!("Declared the journey catalog and a signup funnel.");
+
+    // 5. The app's configuration.
     std::fs::write(
         ".env",
         format!("VARIANT_URL={url}\nVARIANT_API_KEY={api_key}\n"),

@@ -62,6 +62,10 @@ pub fn router() -> Router<AppState> {
             axum::routing::put(set_journey_settings),
         )
         .route(
+            "/api/v1/manage/services/{service}/journeys/paths",
+            get(journey_paths),
+        )
+        .route(
             "/api/v1/manage/services/{service}/funnels",
             get(list_funnels),
         )
@@ -377,29 +381,37 @@ async fn journey_overview(
     ))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct JourneySettingsBody {
-    min_group_size: Option<i64>,
-    utm_term_and_content: Option<bool>,
-    context_attributes: Option<Vec<String>>,
-}
-
 async fn set_journey_settings(
     State(s): State<AppState>,
     TokenAuth(a): TokenAuth,
     Path(service): Path<String>,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
-    let b: JourneySettingsBody = parse(&body)?;
+    let change: crate::manage::JourneySettingsChange = parse(&body)?;
     Ok(Json(
         manager(&s, &a)
-            .set_journey_settings(
-                &service,
-                b.min_group_size,
-                b.utm_term_and_content,
-                b.context_attributes,
-            )
+            .set_journey_settings(&service, change)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct PathsQuery {
+    from: String,
+    direction: Option<String>,
+    depth: Option<usize>,
+    days: Option<i64>,
+}
+
+async fn journey_paths(
+    State(s): State<AppState>,
+    TokenAuth(a): TokenAuth,
+    Path(service): Path<String>,
+    Query(q): Query<PathsQuery>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(
+        manager(&s, &a)
+            .journey_paths(&service, &q.from, q.direction.as_deref(), q.depth, q.days)
             .await?,
     ))
 }

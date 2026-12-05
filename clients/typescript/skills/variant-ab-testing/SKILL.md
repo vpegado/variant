@@ -177,9 +177,11 @@ Rules, which the server also enforces:
 
 To read journeys, define a funnel with the `upsert_funnel` MCP tool (steps are
 catalog entries) and read it with `get_funnel_results`. To see how an
-experiment changes behavior, split it with `by: "variation:<key>"`. Counts
+experiment changes behavior, split it with `by: "variation:<key>"`. To see
+what people do after (or before) a step, use `get_journey_paths`. Counts
 below the service's minimum group size come back `null`: report them as
-hidden, never estimate them. For the experiment's verdict, use `get_results`.
+hidden, never estimate them. If the service samples sessions, say that the
+numbers are from a sample. For the experiment's verdict, use `get_results`.
 
 ## Browser-only apps
 

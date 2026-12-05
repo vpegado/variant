@@ -3,10 +3,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 import type { VariationConfig } from "../src/engine.ts";
 import {
   ServiceStore,
   type AssignmentPage,
+  type ClientInfo,
+  type JourneyRecord,
   type Origin,
   type OutboxRecord,
   type ServiceConfig,
@@ -62,6 +65,9 @@ class FakeOrigin implements Origin {
   received: OutboxRecord[] = [];
   lastSeq = new Map<string, number>();
   serverAssignments: AssignmentPage["assignments"] = [];
+  saltDays: number[] = [];
+  journeys: JourneyRecord[] = [];
+  journeySources = new Set<string>();
 
   async config(serviceId: number): Promise<ServiceConfig> {
     assert.equal(serviceId, SERVICE);
@@ -82,6 +88,29 @@ class FakeOrigin implements Origin {
     let acked = last;
     for (const r of records) {
       if (r.seq > last) this.received.push(r);
+      acked = Math.max(acked, r.seq);
+    }
+    this.lastSeq.set(source, acked);
+    if (this.loseNextResponse) {
+      this.loseNextResponse = false;
+      throw new Error("timed out");
+    }
+    return { ackedSeq: acked };
+  }
+
+  async journeySalt(day: number): Promise<string | null> {
+    if (this.down) throw new Error("connection refused");
+    this.saltDays.push(day);
+    return `salt-of-day-${day}`;
+  }
+
+  async ingestJourneys(_serviceId: number, source: string, records: JourneyRecord[]): Promise<{ ackedSeq: number }> {
+    if (this.down) throw new Error("connection refused");
+    this.journeySources.add(source);
+    const last = this.lastSeq.get(source) ?? 0;
+    let acked = last;
+    for (const r of records) {
+      if (r.seq > last) this.journeys.push(r);
       acked = Math.max(acked, r.seq);
     }
     this.lastSeq.set(source, acked);
@@ -304,4 +333,126 @@ test("refuses to serve a second service", async () => {
   const { store } = setup();
   await resolve(store, { unitId: "u" });
   await assert.rejects(store.resolve(SERVICE + 1, JSON.stringify({ unitId: "u" })), /service 7/);
+});
+
+// ---------------------------------------------------------------------------
+// Journeys
+
+const CLIENT: ClientInfo = { ip: "203.0.113.7", userAgent: "Mozilla/5.0 (iPhone) Test", country: "SE" };
+const journey = (store: ServiceStore, body: unknown, client: ClientInfo = CLIENT) =>
+  store.journeys(SERVICE, JSON.stringify(body), client);
+const batch = (page = "p_testpage0001", extra: Record<string, unknown> = {}) => ({
+  page,
+  context: { device: "mobile" },
+  events: [{ type: "navigation", seq: 0, route: "/" }],
+  ...extra,
+});
+
+/** The server's sha256_hex: each part, then a zero byte. */
+function serverHash(...parts: string[]): string {
+  const h = createHash("sha256");
+  for (const p of parts) {
+    h.update(p);
+    h.update(new Uint8Array([0]));
+  }
+  return h.digest("hex");
+}
+
+test("journeys: the edge derives the session, and the address never leaves it", async () => {
+  const { store, origin, clock, db } = setup();
+  const reply = await journey(store, batch());
+  assert.deepEqual(reply.body, { accepted: 1, rejected: [], dropped: [], sampled: true });
+  await journey(store, batch("p_testpage0002"));
+  assert.equal(store.pendingJourneys(), 2);
+  assert.equal(origin.saltDays.length, 1, "the salt is fetched once a day");
+
+  await store.alarm();
+  assert.equal(store.pendingJourneys(), 0);
+  const day = Math.floor(clock.now / 86_400_000);
+  const expected = serverHash(`salt-of-day-${day}`, String(SERVICE), CLIENT.ip!, CLIENT.userAgent);
+  assert.deepEqual(
+    origin.journeys.map((r) => r.derived),
+    [expected, expected],
+    "both page loads get the server's hash, so they join one session",
+  );
+  assert.equal(origin.journeys[0]!.country, "SE");
+  assert.deepEqual(origin.journeys[0]!.request, batch());
+  const delivered = JSON.stringify(origin.journeys);
+  assert.ok(!delivered.includes(CLIENT.ip!) && !delivered.includes("iPhone"), "no address or user agent");
+  assert.deepEqual([...origin.journeySources], [`${store["source"]}:journeys`]);
+  // The salt is kept in memory only.
+  const stored = JSON.stringify(db.prepare("SELECT * FROM meta").all());
+  assert.ok(!stored.includes("salt-of-day"), stored);
+
+  // A new day, a new salt.
+  clock.now += 86_400_000;
+  await journey(store, batch("p_testpage0003"));
+  assert.equal(origin.saltDays.length, 2);
+});
+
+test("journeys: session ids pass through; without a salt the page is its own session", async () => {
+  const { store, origin } = setup();
+  await journey(store, batch("p_testpage0001", { session: { id: "k_" + "a".repeat(64) } }));
+  await journey(store, batch("p_testpage0002"), { ip: null, userAgent: "", country: null });
+  await store.alarm();
+  assert.equal(origin.journeys[0]!.derived, undefined);
+  assert.equal(origin.journeys[1]!.derived, undefined);
+  assert.equal(origin.journeys[1]!.country, undefined);
+  assert.equal(origin.saltDays.length, 0, "no address: no salt needed");
+});
+
+test("journeys: while the server is down, sessions are per page and the salt is asked for once a minute", async () => {
+  const { store, origin, clock } = setup();
+  await journey(store, batch()); // configuration cached
+  origin.saltDays = [];
+  store["salt"] = null;
+  origin.down = true;
+  clock.now += 1000;
+  const r = await journey(store, batch("p_testpage0002"));
+  assert.equal(r.status, 200);
+  await journey(store, batch("p_testpage0003"));
+  assert.equal(origin.saltDays.length, 0);
+  origin.down = false;
+  await journey(store, batch("p_testpage0004"));
+  assert.equal(origin.saltDays.length, 0, "still waiting a minute");
+  clock.now += 61_000;
+  await journey(store, batch("p_testpage0005"));
+  assert.equal(origin.saltDays.length, 1);
+});
+
+test("journeys: bad requests are refused like the server", async () => {
+  const { store } = setup();
+  assert.equal((await journey(store, batch("page-1"))).status, 400);
+  assert.equal((await journey(store, batch("p_testpage0001", { session: { id: "user-42" } }))).status, 400);
+  const many = Array.from({ length: 501 }, (_, seq) => ({ type: "navigation", seq, route: "/" }));
+  assert.equal((await journey(store, batch("p_testpage0001", { events: many }))).status, 400);
+  assert.equal(store.pendingJourneys(), 0);
+});
+
+test("journeys: sessions outside the sample are not recorded", async () => {
+  const origin = new FakeOrigin();
+  origin.configValue.journeys = { sampleRate: 0.01 };
+  const { store } = setup({ origin });
+  let sampled = 0;
+  for (let i = 0; i < 50; i++) {
+    const r = await journey(store, batch(`p_testpage${String(i).padStart(4, "0")}`), { ...CLIENT, ip: `198.51.100.${i}` });
+    if ((r.body as { sampled: boolean }).sampled) sampled++;
+  }
+  assert.ok(sampled < 10, `${sampled} of 50 at 1 %`);
+  assert.equal(store.pendingJourneys(), sampled);
+});
+
+test("journeys: delivered once through failures and lost responses", async () => {
+  const { store, origin } = setup();
+  await journey(store, batch());
+  origin.down = true;
+  await store.alarm();
+  assert.equal(store.pendingJourneys(), 1);
+  origin.down = false;
+  origin.loseNextResponse = true;
+  await store.alarm();
+  assert.equal(store.pendingJourneys(), 1);
+  await store.alarm();
+  assert.equal(store.pendingJourneys(), 0);
+  assert.equal(origin.journeys.length, 1);
 });

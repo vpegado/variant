@@ -4,7 +4,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Deserialize;
-use variant_client::{Context, Conversion, Error, Fallback, Reason, ResolveOptions, VariantClient};
+use variant_client::{
+    Context, Conversion, Error, Fallback, JourneyContext, JourneyOptions, OutcomeStatus, Reason,
+    ResolveOptions, VariantClient,
+};
 use variant_server::{AppState, app, db, seed};
 
 const KEY: &str = "vk_test_key_123";
@@ -12,6 +15,7 @@ const KEY: &str = "vk_test_key_123";
 struct Server {
     url: String,
     db: db::Db,
+    writer: Arc<variant_server::writer::DbWriter>,
     _dir: TempDir,
 }
 
@@ -41,11 +45,23 @@ async fn server() -> Server {
         edge_secret: None,
         cf_access: None,
         password_login: true,
+        configs: Default::default(),
+        writer: Default::default(),
+        journeys: Default::default(),
     };
-    tokio::spawn(async move { axum::serve(listener, app(state)).await.unwrap() });
+    let writer = state.writer.clone();
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap()
+    });
     Server {
         url,
         db: pool,
+        writer,
         _dir: TempDir(dir),
     }
 }
@@ -61,8 +77,10 @@ fn client(url: &str) -> (VariantClient, Arc<Mutex<Vec<String>>>) {
     (c, errors)
 }
 
-async fn count(db: &db::Db, sql: &'static str) -> i64 {
-    sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
+/// Count rows once everything queued for the writer is written.
+async fn count(s: &Server, sql: &'static str) -> i64 {
+    s.writer.flush(&s.db).await.unwrap();
+    sqlx::query_scalar(sql).fetch_one(&s.db).await.unwrap()
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,11 +120,7 @@ async fn typed_variants_are_sticky_and_counted() {
     assert_eq!(again.variant, first.variant);
     assert_eq!(again.reason, Reason::Sticky);
     assert_eq!(
-        count(
-            &s.db,
-            "SELECT COUNT(*) FROM events WHERE kind = 'impression'"
-        )
-        .await,
+        count(&s, "SELECT COUNT(*) FROM events WHERE kind = 'impression'").await,
         2
     );
     assert!(errors.lock().unwrap().is_empty(), "{errors:?}");
@@ -198,16 +212,12 @@ async fn conversions_are_batched_and_flushed() {
     assert_eq!(variant.pending_events(), 0);
     // The unit is only in hero-headline (the one variation it resolved).
     assert_eq!(
-        count(
-            &s.db,
-            "SELECT COUNT(*) FROM events WHERE kind = 'conversion'"
-        )
-        .await,
+        count(&s, "SELECT COUNT(*) FROM events WHERE kind = 'conversion'").await,
         2
     );
     assert_eq!(
         count(
-            &s.db,
+            &s,
             "SELECT CAST(SUM(value) AS INTEGER) FROM events WHERE goal = 'purchase'"
         )
         .await,
@@ -224,11 +234,7 @@ async fn conversions_are_batched_and_flushed() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(variant.pending_events(), 0);
     assert_eq!(
-        count(
-            &s.db,
-            "SELECT COUNT(*) FROM events WHERE kind = 'conversion'"
-        )
-        .await,
+        count(&s, "SELECT COUNT(*) FROM events WHERE kind = 'conversion'").await,
         3
     );
 
@@ -249,21 +255,13 @@ async fn deferred_impressions() {
         .await;
     assert!(hero.in_experiment);
     assert_eq!(
-        count(
-            &s.db,
-            "SELECT COUNT(*) FROM events WHERE kind = 'impression'"
-        )
-        .await,
+        count(&s, "SELECT COUNT(*) FROM events WHERE kind = 'impression'").await,
         0
     );
     variant.track_impression("later", "hero-headline");
     variant.flush().await;
     assert_eq!(
-        count(
-            &s.db,
-            "SELECT COUNT(*) FROM events WHERE kind = 'impression'"
-        )
-        .await,
+        count(&s, "SELECT COUNT(*) FROM events WHERE kind = 'impression'").await,
         1
     );
     assert!(errors.lock().unwrap().is_empty(), "{errors:?}");
@@ -307,4 +305,72 @@ async fn lists_variations_with_schemas() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[tokio::test]
+async fn journeys_are_sent_with_exposures_and_context() {
+    let s = server().await;
+    let (variant, errors) = client(&s.url);
+    let options = || JourneyOptions {
+        session_key: Some("visit-1".into()),
+        context: JourneyContext::from_request(
+            Some("https://shop.example/?utm_source=News"),
+            Some("https://www.google.com/"),
+            Some("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile Safari/604.1"),
+            Some("sv-SE"),
+        ),
+    };
+    // Two requests of one visit: the same session key joins them.
+    let first = variant.journey(options());
+    first.navigate("/");
+    variant
+        .resolve(
+            &Context::new("unit-1"),
+            ResolveOptions::only(["hero-headline"]).with_journey(&first),
+        )
+        .await;
+    first.interact("buy_click", [("product", "ember")]);
+    drop(first); // a handler's journey can go before its events are sent
+    variant.flush().await;
+    let second = variant.journey(options());
+    second.outcome(
+        "purchase",
+        OutcomeStatus::Error,
+        Some("out_of_stock"),
+        [("product", "oat")],
+    );
+    variant.flush().await;
+    assert_eq!(second.pending_events(), 0);
+    assert!(
+        errors.lock().unwrap().is_empty(),
+        "{:?}",
+        errors.lock().unwrap()
+    );
+
+    assert_eq!(count(&s, "SELECT COUNT(*) FROM journey_sessions").await, 1);
+    assert_eq!(count(&s, "SELECT events FROM journey_sessions").await, 4);
+    assert_eq!(count(&s, "SELECT COUNT(*) FROM journey_exposures").await, 1);
+    assert_eq!(
+        count(&s, "SELECT COUNT(*) FROM journey_sessions WHERE key_kind = 'app' AND device = 'mobile' AND utm_source = 'news' AND referrer = 'google.com' AND language = 'sv'").await,
+        1
+    );
+    assert_eq!(
+        count(
+            &s,
+            "SELECT COUNT(*) FROM journey_events WHERE kind = 'outcome' AND code = 'out_of_stock'"
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn undeclared_journey_names_are_reported() {
+    let s = server().await;
+    let (variant, errors) = client(&s.url);
+    let journey = variant.journey(JourneyOptions::default());
+    journey.interact("buy_click", [("colour", "red")]);
+    variant.flush().await;
+    let errors = errors.lock().unwrap();
+    assert!(errors[0].contains("dropped props.colour"), "{errors:?}");
 }

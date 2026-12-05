@@ -1,6 +1,6 @@
 // The Variant server's /api/v1/edge endpoints, authenticated with the shared secret.
 
-import type { AssignmentPage, Origin, OutboxRecord, ServiceConfig } from "./store.ts";
+import type { AssignmentPage, JourneyRecord, Origin, OutboxRecord, ServiceConfig } from "./store.ts";
 
 const TIMEOUT_MS = 5_000;
 
@@ -43,6 +43,20 @@ export class HttpOrigin implements Origin {
 
   ingest(serviceId: number, source: string, records: OutboxRecord[]): Promise<{ ackedSeq: number }> {
     return this.call("POST", `/api/v1/edge/services/${serviceId}/ingest`, { source, records });
+  }
+
+  async journeySalt(day: number): Promise<string | null> {
+    try {
+      const body = await this.call<{ salt: string }>("GET", `/api/v1/edge/journeys/salt?day=${day}`);
+      return body.salt;
+    } catch (e) {
+      if (e instanceof OriginError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
+  ingestJourneys(serviceId: number, source: string, records: JourneyRecord[]): Promise<{ ackedSeq: number }> {
+    return this.call("POST", `/api/v1/edge/services/${serviceId}/journeys`, { source, records });
   }
 
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {

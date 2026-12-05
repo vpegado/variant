@@ -659,12 +659,60 @@ impl Utm {
 }
 
 /// A service's journey settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct JourneySettings {
     /// Counts drawn from fewer sessions are hidden.
     pub min_group: i64,
     /// Keep utm_term and utm_content.
     pub utm_extended: bool,
+    /// Raw sessions and events are kept this many days (rollups for good).
+    pub retention_days: i64,
+    /// Share of sessions recorded, in (0, 1].
+    pub sample_rate: f64,
+}
+
+impl PartialEq for JourneySettings {
+    fn eq(&self, other: &Self) -> bool {
+        self.min_group == other.min_group
+            && self.utm_extended == other.utm_extended
+            && self.retention_days == other.retention_days
+            && self.sample_rate.to_bits() == other.sample_rate.to_bits()
+    }
+}
+
+impl Eq for JourneySettings {}
+
+impl JourneySettings {
+    /// Why these settings can't be saved, if they can't.
+    pub fn check(&self) -> Result<(), String> {
+        if !(LOWEST_MIN_GROUP..=1000).contains(&self.min_group) {
+            return Err(format!(
+                "the minimum group size is {LOWEST_MIN_GROUP}–1000 sessions"
+            ));
+        }
+        if !(1..=MAX_RETENTION_DAYS).contains(&self.retention_days) {
+            return Err(format!("raw journeys are kept 1–{MAX_RETENTION_DAYS} days"));
+        }
+        if !(LOWEST_SAMPLE_RATE..=1.0).contains(&self.sample_rate) {
+            return Err("the sample rate is 0.01–1 (1–100 % of sessions)".into());
+        }
+        Ok(())
+    }
+}
+
+pub const DEFAULT_RETENTION_DAYS: i64 = 30;
+pub const MAX_RETENTION_DAYS: i64 = 400;
+/// The lowest sample rate a service can set (1 %).
+pub const LOWEST_SAMPLE_RATE: f64 = 0.01;
+
+/// Whether a session with this key is recorded at `rate`: the same answer for
+/// every batch of the session, and for every session of a derived key that day.
+pub fn sampled(key_hash: &str, rate: f64) -> bool {
+    if rate >= 1.0 {
+        return true;
+    }
+    let bucket = u32::from_str_radix(key_hash.get(..8).unwrap_or("0"), 16).unwrap_or(0);
+    (f64::from(bucket) / f64::from(u32::MAX)) < rate
 }
 
 impl Default for JourneySettings {
@@ -672,6 +720,8 @@ impl Default for JourneySettings {
         Self {
             min_group: DEFAULT_MIN_GROUP,
             utm_extended: false,
+            retention_days: DEFAULT_RETENTION_DAYS,
+            sample_rate: 1.0,
         }
     }
 }
@@ -681,27 +731,35 @@ pub const DEFAULT_MIN_GROUP: i64 = 10;
 pub const LOWEST_MIN_GROUP: i64 = 5;
 
 pub async fn load_settings(db: &Db, service_id: i64) -> db::Result<JourneySettings> {
-    let row: Option<(i64, bool)> = sqlx::query_as(
-        "SELECT journey_min_group, journey_utm_extended FROM services WHERE id = ?1",
+    let row: Option<(i64, bool, i64, f64)> = sqlx::query_as(
+        "SELECT journey_min_group, journey_utm_extended, journey_retention_days, journey_sample_rate
+           FROM services WHERE id = ?1",
     )
     .bind(service_id)
     .fetch_optional(db)
     .await?;
     Ok(row
-        .map(|(min_group, utm_extended)| JourneySettings {
-            min_group,
-            utm_extended,
-        })
+        .map(
+            |(min_group, utm_extended, retention_days, sample_rate)| JourneySettings {
+                min_group,
+                utm_extended,
+                retention_days,
+                sample_rate,
+            },
+        )
         .unwrap_or_default())
 }
 
 pub async fn save_settings(db: &Db, service_id: i64, s: JourneySettings) -> db::Result<()> {
     sqlx::query(
-        "UPDATE services SET journey_min_group = ?2, journey_utm_extended = ?3 WHERE id = ?1",
+        "UPDATE services SET journey_min_group = ?2, journey_utm_extended = ?3,
+           journey_retention_days = ?4, journey_sample_rate = ?5 WHERE id = ?1",
     )
     .bind(service_id)
     .bind(s.min_group)
     .bind(s.utm_extended)
+    .bind(s.retention_days)
+    .bind(s.sample_rate)
     .execute(db)
     .await?;
     Ok(())
@@ -1196,7 +1254,7 @@ pub fn bucket(n: f64, bounds: &[f64]) -> String {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct JourneyRequest {
+pub struct JourneyRequest {
     /// Random per page load (or per Journey object on a server).
     page: String,
     #[serde(default)]
@@ -1229,6 +1287,9 @@ pub struct JourneyResponse {
     accepted: usize,
     rejected: Vec<Rejected>,
     dropped: Vec<Dropped>,
+    /// False when the session is outside the service's sample: its events
+    /// were checked but not kept, and the client can stop sending them.
+    sampled: bool,
 }
 
 /// What one request writes: see [`insert`].
@@ -1276,6 +1337,73 @@ pub async fn ingest(
     body: Bytes,
 ) -> Result<Json<JourneyResponse>, ApiError> {
     let req: JourneyRequest = parse_body(&body)?;
+    let now = db::now_ms();
+    // Without a session id the session is derived from the request: a hash
+    // of the day's salt, the service, the address and the user agent.
+    let derived = match (&req.session, &meta.ip) {
+        (Some(SessionIn { id: Some(_) }), _) | (_, None) => None,
+        (_, Some(ip)) => {
+            let salt = state
+                .journeys
+                .salt(&state.db, now.div_euclid(DAY_MS))
+                .await?;
+            Some(sha256_hex(&[
+                &salt,
+                &service_id.to_string(),
+                ip,
+                &meta.user_agent,
+            ]))
+        }
+    };
+    Ok(Json(
+        process(&state, service_id, req, meta.country, derived, now).await?,
+    ))
+}
+
+/// Today's salt, for the edge, which derives sessions itself so that client
+/// addresses never leave it. Only today's: yesterday's is deleted.
+pub async fn salt_for_edge(state: &AppState, day: i64) -> Result<Option<String>, sqlx::Error> {
+    let today = db::now_ms().div_euclid(DAY_MS);
+    if day != today {
+        return Ok(None);
+    }
+    state.journeys.salt(&state.db, day).await.map(Some)
+}
+
+/// One batch the edge recorded: the client's request, with the session the
+/// edge derived (if it did) and the country Cloudflare saw.
+pub async fn ingest_from_edge(
+    state: &AppState,
+    service_id: i64,
+    request: Value,
+    derived: Option<String>,
+    country: Option<String>,
+    at: i64,
+) -> Result<JourneyResponse, ApiError> {
+    let req: JourneyRequest = serde_json::from_value(request)
+        .map_err(|e| ApiError::bad_request(format!("invalid journey batch: {e}")))?;
+    let derived = derived.filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()));
+    let country = country
+        .filter(|c| c.len() == 2 && c.chars().all(|c| c.is_ascii_alphabetic()))
+        .map(|c| c.to_ascii_uppercase());
+    process(state, service_id, req, country, derived, at).await
+}
+
+/// Check and record one batch. `derived` is the session hash when the client
+/// sent no session id (else the page is its own session).
+async fn process(
+    state: &AppState,
+    service_id: i64,
+    req: JourneyRequest,
+    country: Option<String>,
+    derived: Option<String>,
+    now: i64,
+) -> Result<JourneyResponse, ApiError> {
+    let meta = ClientMeta {
+        ip: None,
+        user_agent: String::new(),
+        country,
+    };
     if req.events.len() > MAX_EVENTS {
         return Err(ApiError::bad_request(format!(
             "at most {MAX_EVENTS} events per request"
@@ -1286,7 +1414,6 @@ pub async fn ingest(
             "page must be p_ and 8–64 random letters, digits, _ or -, made once per page load",
         ));
     }
-    let now = db::now_ms();
     let day = now.div_euclid(DAY_MS);
     let page = req.page.as_str();
     let sid = service_id.to_string();
@@ -1298,11 +1425,8 @@ pub async fn ingest(
                 "session.id must be k_ (a keyed hash of the app's session id) or s_ (a random in-memory id), then 8–64 letters, digits, _ or -",
             ));
         }
-        None => match &meta.ip {
-            Some(ip) => {
-                let salt = state.journeys.salt(&state.db, day).await?;
-                (sha256_hex(&[&salt, &sid, ip, &meta.user_agent]), "derived")
-            }
+        None => match derived {
+            Some(hash) => (hash, "derived"),
             // Without an address there is nothing to stitch page loads with:
             // the page is its own session.
             None => (sha256_hex(&["page", &sid, page]), "page"),
@@ -1347,6 +1471,11 @@ pub async fn ingest(
         }
     }
     let accepted = events.len();
+    let sampled = self::sampled(&key_hash, config.journey_settings.sample_rate);
+    if !sampled {
+        // Not in the sample: validated (and refusals counted) but not kept.
+        events.clear();
+    }
     let write = JourneyWrite {
         service_id,
         day,
@@ -1365,11 +1494,12 @@ pub async fn ingest(
             .write(&state.db, vec![Write::Journey(Box::new(write))])
             .await?;
     }
-    Ok(Json(JourneyResponse {
+    Ok(JourneyResponse {
         accepted,
         rejected,
         dropped,
-    }))
+        sampled,
+    })
 }
 
 /// A context drop reason as a counter name: the guard's reasons as they

@@ -54,6 +54,8 @@ pub enum Scenario {
     Events { batch: usize },
     /// The realistic mix: per resolve, 0.3 event batches of 5.
     Mix,
+    /// A journey batch of 5 events from a new visit (`variant-bench journeys`).
+    Journeys,
 }
 
 pub const SCENARIOS: [(&str, Scenario, &str); 8] = [
@@ -380,6 +382,7 @@ impl Target {
                 }
                 calls
             }
+            Scenario::Journeys => vec![("/api/v1/journeys", key, journey_body(rng), 5)],
         }
     }
 
@@ -495,4 +498,23 @@ mod tests {
         assert_eq!(picked[1].1, Scenario::Events { batch: 50 });
         assert!(parse_scenarios(&["nope".into()]).is_err());
     }
+}
+
+/// One page load of a new visit, with the catalog `variant-bench journeys` declares.
+fn journey_body(rng: &mut Rng) -> String {
+    let products = ["ember", "ash", "flint", "slate", "moss", "tide"];
+    let product = products[rng.below(products.len() as u64) as usize];
+    json!({
+        "page": format!("p_{}", rng.hex(20)),
+        "session": { "id": format!("s_{}", rng.hex(20)) },
+        "context": { "device": if rng.chance(0.6) { "mobile" } else { "desktop" } },
+        "events": [
+            { "type": "navigation", "seq": 0, "route": "/" },
+            { "type": "navigation", "seq": 1, "route": "/products/:id" },
+            { "type": "interaction", "seq": 2, "name": "buy_click", "props": { "product": product } },
+            { "type": "navigation", "seq": 3, "route": "/cart" },
+            { "type": "outcome", "seq": 4, "name": "purchase", "status": "success" },
+        ],
+    })
+    .to_string()
 }

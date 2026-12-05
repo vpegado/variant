@@ -197,6 +197,18 @@ pub struct VariantSpec {
 // ---------------------------------------------------------------------------
 // The manager
 
+/// A change to a service's journey settings; `None` keeps the value.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct JourneySettingsChange {
+    pub min_group_size: Option<i64>,
+    pub utm_term_and_content: Option<bool>,
+    pub retention_days: Option<i64>,
+    pub sample_rate: Option<f64>,
+    /// All context parameter keys to keep (replaces the list).
+    pub context_attributes: Option<Vec<String>>,
+}
+
 pub struct Manager<'a> {
     pub db: &'a Db,
     pub public_url: &'a str,
@@ -769,6 +781,8 @@ impl Manager<'_> {
             "settings": {
                 "minGroupSize": settings.min_group,
                 "utmTermAndContent": settings.utm_extended,
+                "retentionDays": settings.retention_days,
+                "sampleRate": settings.sample_rate,
                 "contextAttributes": attributes,
             },
             "declared": declared.into_iter().map(|e| e.spec).collect::<Vec<_>>(),
@@ -929,50 +943,86 @@ impl Manager<'_> {
         Ok(v)
     }
 
+    /// The most common steps after (or before) a step.
+    pub async fn journey_paths(
+        &self,
+        service: &str,
+        from: &str,
+        direction: Option<&str>,
+        depth: Option<usize>,
+        days: Option<i64>,
+    ) -> ManageResult<Value> {
+        self.actor.require(Scope::Read)?;
+        let s = self.find_service(service).await?;
+        let catalog = journeys::list_catalog(self.db, s.id).await?;
+        let anchor = funnels::parse_one(from, &catalog).map_err(ManageError::Invalid)?;
+        let direction = crate::paths::Direction::parse(direction.unwrap_or_default())
+            .map_err(ManageError::Invalid)?;
+        let settings = journeys::load_settings(self.db, s.id).await?;
+        let window = funnels::Window::last_days(days.unwrap_or(funnels::DEFAULT_DAYS));
+        let result = crate::paths::compute(
+            self.db,
+            s.id,
+            &anchor,
+            direction,
+            depth.unwrap_or(crate::paths::MAX_DEPTH),
+            settings,
+            window,
+        )
+        .await?;
+        let mut v = serde_json::to_value(&result).expect("serializable");
+        v["service"] = json!(s.path());
+        Ok(v)
+    }
+
     /// Sessions per day, landing and exit routes, outcome rates and top error codes.
     pub async fn journey_overview(&self, service: &str, days: Option<i64>) -> ManageResult<Value> {
         self.actor.require(Scope::Read)?;
         let s = self.find_service(service).await?;
         let settings = journeys::load_settings(self.db, s.id).await?;
-        let window = funnels::Window::last_days(days.unwrap_or(funnels::DEFAULT_DAYS));
-        let overview = funnels::overview(self.db, s.id, settings, window).await?;
+        let window = funnels::Window::last_days_up_to(
+            days.unwrap_or(funnels::DEFAULT_DAYS),
+            funnels::MAX_OVERVIEW_DAYS,
+        );
+        let overview = crate::rollups::overview(self.db, s.id, settings, window).await?;
         let mut v = serde_json::to_value(&overview).expect("serializable");
         v["service"] = json!(s.path());
         v["dashboardUrl"] = json!(self.url(&format!("/services/{}/journeys", s.id)));
         Ok(v)
     }
 
-    /// Change journey settings: the minimum group size, whether utm_term and
-    /// utm_content are kept, and which context parameters are kept on sessions.
+    /// Change journey settings; fields left out keep their value.
     pub async fn set_journey_settings(
         &self,
         service: &str,
-        min_group: Option<i64>,
-        utm_extended: Option<bool>,
-        context_attributes: Option<Vec<String>>,
+        change: JourneySettingsChange,
     ) -> ManageResult<Value> {
         self.actor.require(Scope::Write)?;
         let s = self.find_service(service).await?;
         self.need_team(&s, Level::Maintain)?;
         let mut settings = journeys::load_settings(self.db, s.id).await?;
         let mut changes = Vec::new();
-        if let Some(k) = min_group {
-            if !(journeys::LOWEST_MIN_GROUP..=1000).contains(&k) {
-                return invalid(format!(
-                    "the minimum group size is {}–1000 sessions",
-                    journeys::LOWEST_MIN_GROUP
-                ));
-            }
+        if let Some(k) = change.min_group_size {
             settings.min_group = k;
             changes.push(format!("minimum group size {k}"));
         }
-        if let Some(on) = utm_extended {
+        if let Some(on) = change.utm_term_and_content {
             settings.utm_extended = on;
             changes.push(format!(
                 "utm_term and utm_content {}",
                 if on { "kept" } else { "dropped" }
             ));
         }
+        if let Some(days) = change.retention_days {
+            settings.retention_days = days;
+            changes.push(format!("raw journeys kept {days} days"));
+        }
+        if let Some(rate) = change.sample_rate {
+            settings.sample_rate = rate;
+            changes.push(format!("sample rate {rate}"));
+        }
+        settings.check().map_err(ManageError::Invalid)?;
+        let context_attributes = change.context_attributes;
         journeys::save_settings(self.db, s.id, settings).await?;
         if let Some(keys) = &context_attributes {
             let params = db::list_context_params(self.db, s.id).await?;

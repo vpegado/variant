@@ -55,6 +55,7 @@ pub fn router(state: AppState) -> Router<AppState> {
             delete(hierarchy::delete_param),
         )
         .route("/services/{id}/journeys", get(journeys::page))
+        .route("/services/{id}/journeys/paths", get(journeys::paths_page))
         .route(
             "/services/{id}/journeys/settings",
             post(journeys::save_settings),

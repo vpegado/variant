@@ -19,9 +19,11 @@ use crate::db::{self, Db};
 use crate::journeys::{self, CatalogEntry, JourneySettings, Kind, PropSpec};
 use crate::stats::{self, Counts};
 
-const DAY_MS: i64 = 24 * 3600 * 1000;
+pub(crate) const DAY_MS: i64 = 24 * 3600 * 1000;
 pub const MAX_STEPS: usize = 10;
 pub const MAX_DAYS: i64 = 90;
+/// The overview reads daily rollups, so it can look further back.
+pub const MAX_OVERVIEW_DAYS: i64 = 400;
 pub const DEFAULT_DAYS: i64 = 30;
 const MAX_STEP_PROPS: usize = 3;
 
@@ -45,7 +47,7 @@ impl StepKind {
         }
     }
 
-    fn catalog_kind(self) -> Kind {
+    pub fn catalog_kind(self) -> Kind {
         match self {
             StepKind::Navigation => Kind::Route,
             StepKind::Interaction => Kind::Interaction,
@@ -242,54 +244,58 @@ pub fn check(spec: &FunnelSpec, catalog: &[CatalogEntry]) -> Result<(), String> 
         }
     }
     for (i, step) in spec.steps.iter().enumerate() {
-        let n = i + 1;
-        let kind = step.kind.catalog_kind();
-        let entry = catalog
-            .iter()
-            .find(|e| e.spec.kind == kind && e.spec.name == step.name)
-            .ok_or_else(|| {
-                format!(
-                    "step {n}: the catalog has no {} “{}” (declare it, or use a name apps have sent)",
-                    kind.as_str(),
-                    step.name
-                )
-            })?;
-        if let Some(status) = &step.status {
-            if step.kind != StepKind::Outcome {
-                return Err(format!("step {n}: only outcome steps have a status"));
-            }
-            if !["success", "error", "abandoned"].contains(&status.as_str()) {
-                return Err(format!("step {n}: status is success, error or abandoned"));
-            }
+        check_step(&format!("step {}", i + 1), step, catalog)?;
+    }
+    Ok(())
+}
+
+/// Check one step against the catalog; `at` names it in errors ("step 2").
+pub fn check_step(at: &str, step: &Step, catalog: &[CatalogEntry]) -> Result<(), String> {
+    let n = at;
+    let kind = step.kind.catalog_kind();
+    let entry = catalog
+        .iter()
+        .find(|e| e.spec.kind == kind && e.spec.name == step.name)
+        .ok_or_else(|| {
+            format!(
+                "{n}: the catalog has no {} “{}” (declare it, or use a name apps have sent)",
+                kind.as_str(),
+                step.name
+            )
+        })?;
+    if let Some(status) = &step.status {
+        if step.kind != StepKind::Outcome {
+            return Err(format!("{n}: only outcome steps have a status"));
         }
-        if step.props.len() > MAX_STEP_PROPS {
-            return Err(format!(
-                "step {n}: at most {MAX_STEP_PROPS} property filters"
-            ));
+        if !["success", "error", "abandoned"].contains(&status.as_str()) {
+            return Err(format!("{n}: status is success, error or abandoned"));
         }
-        for (key, value) in &step.props {
-            let spec = entry.spec.properties.get(key).ok_or_else(|| {
-                format!("step {n}: “{}” has no declared property “{key}”", step.name)
-            })?;
-            let ok = match (spec, value) {
-                (PropSpec::Enum { values }, Value::String(s)) => values.contains(s),
-                (PropSpec::Boolean, Value::Bool(_)) => true,
-                (PropSpec::Number { buckets }, Value::String(s)) => {
-                    bucket_labels(buckets).contains(s)
-                }
-                _ => false,
+    }
+    if step.props.len() > MAX_STEP_PROPS {
+        return Err(format!("{n}: at most {MAX_STEP_PROPS} property filters"));
+    }
+    for (key, value) in &step.props {
+        let spec = entry
+            .spec
+            .properties
+            .get(key)
+            .ok_or_else(|| format!("{n}: “{}” has no declared property “{key}”", step.name))?;
+        let ok = match (spec, value) {
+            (PropSpec::Enum { values }, Value::String(s)) => values.contains(s),
+            (PropSpec::Boolean, Value::Bool(_)) => true,
+            (PropSpec::Number { buckets }, Value::String(s)) => bucket_labels(buckets).contains(s),
+            _ => false,
+        };
+        if !ok {
+            let allowed = match spec {
+                PropSpec::Enum { values } => values.join(", "),
+                PropSpec::Boolean => "true, false".into(),
+                PropSpec::Number { buckets } => bucket_labels(buckets).join(", "),
             };
-            if !ok {
-                let allowed = match spec {
-                    PropSpec::Enum { values } => values.join(", "),
-                    PropSpec::Boolean => "true, false".into(),
-                    PropSpec::Number { buckets } => bucket_labels(buckets).join(", "),
-                };
-                return Err(format!(
-                    "step {n}: {key} = {} is not a value it can have ({allowed})",
-                    plain(value)
-                ));
-            }
+            return Err(format!(
+                "{n}: {key} = {} is not a value it can have ({allowed})",
+                plain(value)
+            ));
         }
     }
     Ok(())
@@ -303,6 +309,19 @@ fn bucket_labels(bounds: &[f64]) -> Vec<String> {
         .into_iter()
         .map(|p| journeys::bucket(p, bounds))
         .collect()
+}
+
+/// One step written as a line of the text format, checked against the catalog.
+pub fn parse_one(line: &str, catalog: &[CatalogEntry]) -> Result<Step, String> {
+    let mut steps = parse_steps(line)?;
+    if steps.len() != 1 {
+        return Err(
+            "give one step, like /checkout, interaction buy_click or outcome purchase error".into(),
+        );
+    }
+    let step = steps.remove(0);
+    check_step("the step", &step, catalog)?;
+    Ok(step)
 }
 
 // ---------------------------------------------------------------------------
@@ -568,7 +587,11 @@ pub struct Window {
 
 impl Window {
     pub fn last_days(days: i64) -> Self {
-        let days = days.clamp(1, MAX_DAYS);
+        Self::last_days_up_to(days, MAX_DAYS)
+    }
+
+    pub fn last_days_up_to(days: i64, max: i64) -> Self {
+        let days = days.clamp(1, max);
         let today = db::now_ms().div_euclid(DAY_MS);
         Window {
             from: (today - days + 1) * DAY_MS,
@@ -577,7 +600,18 @@ impl Window {
         }
     }
 
-    fn day_labels(&self) -> Vec<String> {
+    /// Only the days still kept raw: funnels and paths need single events.
+    pub fn within_retention(self, retention_days: i64) -> Self {
+        let today = db::now_ms().div_euclid(DAY_MS);
+        let days = self.days.min(retention_days.max(1));
+        Window {
+            from: (today - days + 1) * DAY_MS,
+            to: self.to,
+            days,
+        }
+    }
+
+    pub fn day_labels(&self) -> Vec<String> {
         (0..self.days)
             .map(|i| crate::web::ui::fmt_day(self.from + i * DAY_MS))
             .collect()
@@ -588,7 +622,7 @@ impl Window {
 // Computing a funnel
 
 /// A count shown only when drawn from at least *k* sessions.
-fn shown(n: i64, k: i64) -> Option<i64> {
+pub(crate) fn shown(n: i64, k: i64) -> Option<i64> {
     (n >= k).then_some(n)
 }
 
@@ -719,6 +753,7 @@ pub async fn compute(
     by: Option<&Breakdown>,
 ) -> db::Result<FunnelResult> {
     let k = settings.min_group;
+    let window = window.within_retention(settings.retention_days);
     let spec = &funnel.spec;
     let n = spec.steps.len();
     let sessions = sessions(db, funnel.service_id, window, by).await?;
@@ -920,227 +955,6 @@ fn versus(control: &Acc, treatment: &Acc, k: i64) -> Option<Versus> {
         uplift: cmp.uplift,
         p_value: cmp.p_value,
         significant: cmp.significant(0.05),
-    })
-}
-
-// ---------------------------------------------------------------------------
-// The overview
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Ranked {
-    pub name: String,
-    pub sessions: i64,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OutcomeRow {
-    pub name: String,
-    pub success: Option<i64>,
-    pub error: Option<i64>,
-    pub abandoned: Option<i64>,
-    pub success_rate: Option<f64>,
-    /// Success rate per day; null on days with fewer than *k* outcomes.
-    pub daily_success_rate: Vec<Option<f64>>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ErrorCode {
-    pub outcome: String,
-    pub code: String,
-    pub count: i64,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Overview {
-    pub days: i64,
-    pub min_group: i64,
-    pub day_labels: Vec<String>,
-    /// Sessions started per day; null when fewer than *k*.
-    pub sessions_per_day: Vec<Option<i64>>,
-    pub sessions: Option<i64>,
-    pub landing_routes: Vec<Ranked>,
-    pub exit_routes: Vec<Ranked>,
-    pub outcomes: Vec<OutcomeRow>,
-    pub error_codes: Vec<ErrorCode>,
-}
-
-const TOP: usize = 10;
-
-/// A query over a service's sessions started in the window (?1, ?2, ?3).
-fn in_window<T>(
-    sql: &'static str,
-    service_id: i64,
-    window: Window,
-) -> sqlx::query::QueryAs<'static, sqlx::Sqlite, T, sqlx::sqlite::SqliteArguments>
-where
-    T: for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>,
-{
-    sqlx::query_as(sql)
-        .bind(service_id)
-        .bind(window.from)
-        .bind(window.to)
-}
-
-pub async fn overview(
-    db: &Db,
-    service_id: i64,
-    settings: JourneySettings,
-    window: Window,
-) -> db::Result<Overview> {
-    let k = settings.min_group;
-    let names: HashMap<i64, String> = journeys::list_catalog(db, service_id)
-        .await?
-        .into_iter()
-        .map(|e| (e.id, e.spec.name))
-        .collect();
-    let name = |id: Option<i64>| {
-        id.and_then(|id| names.get(&id).cloned())
-            .unwrap_or_else(|| "(unnamed)".into())
-    };
-
-    let per_day: Vec<(i64, i64)> = in_window(
-        "SELECT started_at / 86400000, COUNT(*) FROM journey_sessions
-          WHERE service_id = ?1 AND started_at >= ?2 AND started_at < ?3 GROUP BY 1",
-        service_id,
-        window,
-    )
-    .fetch_all(db)
-    .await?;
-    let first_day = window.from.div_euclid(DAY_MS);
-    let mut sessions_per_day = vec![0; window.days as usize];
-    for (day, count) in &per_day {
-        if let Some(slot) = sessions_per_day.get_mut((day - first_day) as usize) {
-            *slot = *count;
-        }
-    }
-    let total: i64 = sessions_per_day.iter().sum();
-
-    let ranked = |rows: Vec<(Option<i64>, i64)>| -> Vec<Ranked> {
-        let mut out: Vec<Ranked> = rows
-            .into_iter()
-            .filter(|(_, n)| *n >= k)
-            .map(|(id, n)| Ranked {
-                name: name(id),
-                sessions: n,
-            })
-            .collect();
-        out.sort_by(|a, b| b.sessions.cmp(&a.sessions).then(a.name.cmp(&b.name)));
-        out.truncate(TOP);
-        out
-    };
-    let landing = ranked(
-        in_window(
-            "SELECT landing_route_id, COUNT(*) FROM journey_sessions
-              WHERE service_id = ?1 AND started_at >= ?2 AND started_at < ?3 AND landing_route_id IS NOT NULL
-              GROUP BY 1",
-            service_id,
-            window,
-        )
-        .fetch_all(db)
-        .await?,
-    );
-    let exits = ranked(
-        in_window(
-            "SELECT name_id, COUNT(*) FROM (
-               SELECT e.name_id, ROW_NUMBER() OVER (
-                        PARTITION BY e.session_id ORDER BY e.at DESC, e.page_id DESC, e.seq DESC) AS rn
-                 FROM journey_events e JOIN journey_sessions s ON s.id = e.session_id
-                WHERE s.service_id = ?1 AND s.started_at >= ?2 AND s.started_at < ?3
-                  AND e.kind = 'navigation')
-              WHERE rn = 1 GROUP BY 1",
-            service_id,
-            window,
-        )
-        .fetch_all(db)
-        .await?,
-    );
-
-    // Outcomes by name, status and day.
-    let rows: Vec<(Option<i64>, String, i64, i64)> = in_window(
-        "SELECT e.name_id, e.status, e.at / 86400000, COUNT(*)
-           FROM journey_events e JOIN journey_sessions s ON s.id = e.session_id
-          WHERE s.service_id = ?1 AND s.started_at >= ?2 AND s.started_at < ?3 AND e.kind = 'outcome'
-          GROUP BY 1, 2, 3",
-        service_id,
-        window,
-    )
-    .fetch_all(db)
-    .await?;
-    #[derive(Default)]
-    struct Tally {
-        status: HashMap<String, i64>,
-        days: Vec<(i64, i64)>, // (success, all) per day
-    }
-    let mut tallies: BTreeMap<String, Tally> = BTreeMap::new();
-    for (id, status, day, count) in rows {
-        let t = tallies.entry(name(id)).or_default();
-        if t.days.is_empty() {
-            t.days = vec![(0, 0); window.days as usize];
-        }
-        *t.status.entry(status.clone()).or_default() += count;
-        if let Some(slot) = t.days.get_mut((day - first_day).max(0) as usize) {
-            slot.1 += count;
-            if status == "success" {
-                slot.0 += count;
-            }
-        }
-    }
-    let outcomes = tallies
-        .into_iter()
-        .filter_map(|(name, t)| {
-            let get = |s: &str| t.status.get(s).copied().unwrap_or(0);
-            let all = get("success") + get("error") + get("abandoned");
-            (all >= k).then(|| OutcomeRow {
-                name,
-                success: shown(get("success"), k),
-                error: shown(get("error"), k),
-                abandoned: shown(get("abandoned"), k),
-                success_rate: (get("success") >= k).then(|| get("success") as f64 / all as f64),
-                daily_success_rate: t
-                    .days
-                    .iter()
-                    .map(|(ok, all)| (*all >= k).then(|| *ok as f64 / *all as f64))
-                    .collect(),
-            })
-        })
-        .collect();
-
-    let codes: Vec<(Option<i64>, String, i64)> = in_window(
-        "SELECT e.name_id, e.code, COUNT(*)
-           FROM journey_events e JOIN journey_sessions s ON s.id = e.session_id
-          WHERE s.service_id = ?1 AND s.started_at >= ?2 AND s.started_at < ?3
-            AND e.kind = 'outcome' AND e.code IS NOT NULL
-          GROUP BY 1, 2 ORDER BY 3 DESC",
-        service_id,
-        window,
-    )
-    .fetch_all(db)
-    .await?;
-    let error_codes = codes
-        .into_iter()
-        .filter(|(_, _, n)| *n >= k)
-        .take(TOP)
-        .map(|(id, code, count)| ErrorCode {
-            outcome: name(id),
-            code,
-            count,
-        })
-        .collect();
-
-    Ok(Overview {
-        days: window.days,
-        min_group: k,
-        day_labels: window.day_labels(),
-        sessions_per_day: sessions_per_day.iter().map(|n| shown(*n, k)).collect(),
-        sessions: shown(total, k),
-        landing_routes: landing,
-        exit_routes: exits,
-        outcomes,
-        error_codes,
     })
 }
 

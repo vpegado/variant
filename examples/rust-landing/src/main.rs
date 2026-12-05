@@ -3,6 +3,10 @@
 //! The hero (headline, subline, button label and accent color) comes from the
 //! `landing-hero` variation through the Rust client; a signup is the
 //! conversion. Run `cargo run --bin setup` once to create the experiment.
+//!
+//! It also records anonymous user journeys: the page view with the hero the
+//! visitor saw, which code sample they open, and whether a signup succeeded.
+//! Journeys are keyed by a per-visit session cookie, never the unit id.
 
 use std::time::Duration;
 
@@ -14,13 +18,16 @@ use axum::{Form, Router};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 use serde::Deserialize;
 use variant_client::{
-    Assignment, Context, Conversion, Fallback, Reason, VariantClient, random_unit_id,
+    Assignment, Context, Conversion, Fallback, Journey, JourneyContext, JourneyOptions, NO_PROPS,
+    OutcomeStatus, Reason, VariantClient, random_unit_id,
 };
 
 /// The same htmx build the Variant dashboard uses.
 const HTMX_JS: &[u8] = include_bytes!("../../../server/assets/htmx-4.0.2.min.js");
 const SITE_CSS: &str = include_str!("site.css");
 const UNIT_COOKIE: &str = "variant_landing_uid";
+/// Per visit (no Max-Age: gone when the browser closes), for journeys only.
+const VISIT_COOKIE: &str = "variant_landing_visit";
 pub const VARIATION: &str = "landing-hero";
 const GOAL: &str = "signup";
 
@@ -106,20 +113,46 @@ async fn serve() {
 // ---------------------------------------------------------------------------
 // Visitors
 
-/// The visitor's unit id from the cookie, and whether it is new.
-fn unit_id(headers: &HeaderMap) -> (String, bool) {
-    let existing = headers
+fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .filter_map(|c| c.trim().split_once('='))
-        .find(|(k, v)| *k == UNIT_COOKIE && !v.is_empty())
-        .map(|(_, v)| v.to_owned());
-    match existing {
+        .find(|(k, v)| *k == name && !v.is_empty())
+        .map(|(_, v)| v.to_owned())
+}
+
+/// The visitor's unit id from the cookie, and whether it is new.
+fn unit_id(headers: &HeaderMap) -> (String, bool) {
+    match cookie(headers, UNIT_COOKIE) {
         Some(id) => (id, false),
         None => (random_unit_id(), true),
     }
+}
+
+/// This visit's journey: keyed by the visit cookie (sent to Variant only as
+/// an HMAC), with context from the request. Returns the cookie to set when
+/// the visit is new.
+fn journey(s: &AppState, headers: &HeaderMap, uri: &axum::http::Uri) -> (Journey, Option<String>) {
+    let (visit, new) = match cookie(headers, VISIT_COOKIE) {
+        Some(v) => (v, false),
+        None => (random_unit_id(), true),
+    };
+    let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    let url = format!("http://{}{uri}", text(header::HOST).unwrap_or("localhost"));
+    let journey = s.variant.journey(JourneyOptions {
+        session_key: Some(visit.clone()),
+        context: JourneyContext::from_request(
+            Some(&url),
+            text(header::REFERER),
+            text(header::USER_AGENT),
+            text(header::ACCEPT_LANGUAGE),
+        ),
+    });
+    let set = new.then(|| format!("{VISIT_COOKIE}={visit}; Path=/; SameSite=Lax; HttpOnly"));
+    (journey, set)
 }
 
 fn unit_cookie(id: &str) -> String {
@@ -147,6 +180,15 @@ enum CodeLang {
     Ts,
 }
 
+impl CodeLang {
+    fn as_str(self) -> &'static str {
+        match self {
+            CodeLang::Rust => "rust",
+            CodeLang::Ts => "ts",
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct CodeQuery {
     #[serde(default)]
@@ -154,27 +196,43 @@ struct CodeQuery {
 }
 
 /// Just the code sample, for the htmx tab switch.
-async fn snippet(Query(q): Query<CodeQuery>) -> Markup {
-    code_tabs(q.code.unwrap_or_default())
+async fn snippet(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    uri: axum::http::Uri,
+    Query(q): Query<CodeQuery>,
+) -> Markup {
+    let lang = q.code.unwrap_or_default();
+    let (journey, _) = journey(&s, &headers, &uri);
+    journey.interact("code_tab", [("lang", lang.as_str())]);
+    code_tabs(lang)
 }
 
 async fn home(
     State(s): State<AppState>,
     headers: HeaderMap,
+    uri: axum::http::Uri,
     Query(q): Query<CodeQuery>,
 ) -> Response {
     let (unit, is_new) = unit_id(&headers);
+    let (journey, visit_cookie) = journey(&s, &headers, &uri);
+    journey.navigate("/");
     let hero = s
         .variant
         .get_variant(VARIATION, &context(&unit, &headers), control())
         .await;
+    journey.expose_assignment(VARIATION, &hero);
     let body = page(&hero, &unit, &s.dashboard_url, q.code.unwrap_or_default());
     let mut res = body.into_response();
     if is_new {
-        res.headers_mut().insert(
+        res.headers_mut().append(
             header::SET_COOKIE,
             unit_cookie(&unit).parse().expect("cookie"),
         );
+    }
+    if let Some(c) = visit_cookie {
+        res.headers_mut()
+            .append(header::SET_COOKIE, c.parse().expect("cookie"));
     }
     res
 }
@@ -187,12 +245,22 @@ struct SignupForm {
 async fn signup(
     State(s): State<AppState>,
     headers: HeaderMap,
+    uri: axum::http::Uri,
     Form(form): Form<SignupForm>,
 ) -> Markup {
+    let (journey, _) = journey(&s, &headers, &uri);
     let email = form.email.trim();
     if !(email.contains('@') && email.contains('.') && email.len() <= 254) {
+        // A declared code, never the address or a message.
+        journey.outcome(
+            "signup",
+            OutcomeStatus::Error,
+            Some("invalid_email"),
+            NO_PROPS,
+        );
         return signup_form(Some("That doesn't look like an email address."), email);
     }
+    journey.outcome("signup", OutcomeStatus::Success, None, NO_PROPS);
     let (unit, _) = unit_id(&headers);
     // The email itself is not stored: this is a demo. The conversion is.
     s.variant.track(Conversion::new(&unit, GOAL));

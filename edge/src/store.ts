@@ -6,6 +6,7 @@
 // server only through the `Sql` and `Origin` interfaces, so the tests run it
 // on node:sqlite with a fake server.
 
+import { createHash } from "node:crypto";
 import { compareCodePoints, decide, type Attributes, type Json, type Reason, type VariationConfig } from "./engine.ts";
 
 export type SqlValue = string | number | null;
@@ -25,6 +26,25 @@ export interface ServiceConfig {
   serviceId: number;
   variations: VariationConfig[];
   contextParams: ContextParam[];
+  /** Absent from servers older than journeys. */
+  journeys?: { sampleRate: number };
+}
+
+/** One journey batch as delivered: the client's request, with what the edge adds. */
+export interface JourneyRecord {
+  seq: number;
+  at: number;
+  request: Json;
+  /** The session hash the edge derived, when the client sent no session id. */
+  derived?: string;
+  country?: string;
+}
+
+/** What the Worker knows about the client; the address and user agent never leave the edge. */
+export interface ClientInfo {
+  ip: string | null;
+  userAgent: string;
+  country: string | null;
 }
 
 export interface OutboxRecord {
@@ -48,6 +68,9 @@ export interface Origin {
   config(serviceId: number): Promise<ServiceConfig>;
   assignments(serviceId: number, after: number, limit: number): Promise<AssignmentPage>;
   ingest(serviceId: number, source: string, records: OutboxRecord[]): Promise<{ ackedSeq: number }>;
+  /** Today's salt for deriving journey sessions; null if the server won't give it (another day). */
+  journeySalt(day: number): Promise<string | null>;
+  ingestJourneys(serviceId: number, source: string, records: JourneyRecord[]): Promise<{ ackedSeq: number }>;
 }
 
 export interface Reply {
@@ -74,6 +97,10 @@ const BACKFILL_PAGE = 1000;
 const DELIVERY_DELAY_MS = 2_000;
 const MAX_RETRY_DELAY_MS = 5 * 60_000;
 const WEEK_MS = 7 * 24 * 3600 * 1000;
+const DAY_MS = 24 * 3600 * 1000;
+/** Journey batches carry up to 500 events each: deliver fewer at a time. */
+const JOURNEY_DELIVERY_BATCH = 100;
+const MAX_JOURNEY_EVENTS = 500;
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -97,6 +124,11 @@ const SCHEMA = [
      value        REAL,
      at           INTEGER NOT NULL
    )`,
+  // Journey batches not yet delivered, with their own sequence numbers.
+  `CREATE TABLE IF NOT EXISTS journey_outbox (
+     seq  INTEGER PRIMARY KEY,
+     body TEXT    NOT NULL
+   )`,
 ];
 
 class BadRequest extends Error {}
@@ -111,6 +143,9 @@ export class ServiceStore {
   private readonly log: (message: string, detail?: unknown) => void;
   private readonly source: string;
   private config: { value: ServiceConfig; at: number } | null = null;
+  /** Today's journey salt: in memory only, never stored. */
+  private salt: { day: number; salt: string } | null = null;
+  private saltRetryAt = 0;
   private refreshing: Promise<ServiceConfig> | null = null;
 
   constructor(sql: Sql, origin: Origin, options: StoreOptions) {
@@ -298,6 +333,94 @@ export class ServiceStore {
     return { status: 200, body: { accepted, recorded, rejected } };
   }
 
+  /**
+   * `POST /api/v1/journeys`. The batch is checked for shape here and recorded
+   * for delivery; the server checks it against the catalog and the personal
+   * data guard when it arrives, as it does its own requests. So per-event
+   * rejections and dropped fields are not reported back through the edge:
+   * the dashboard counts them.
+   */
+  async journeys(serviceId: number, raw: string, client: ClientInfo): Promise<Reply> {
+    let body: Record<string, Json>;
+    let sessionId: string | null = null;
+    let page: string;
+    let events: Json[];
+    try {
+      body = parseObject(raw) as Record<string, Json>;
+      const p = body.page;
+      if (typeof p !== "string" || !validClientId(p, "p_")) {
+        throw new BadRequest("page must be p_ and 8–64 random letters, digits, _ or -, made once per page load");
+      }
+      page = p;
+      if (!Array.isArray(body.events)) throw new BadRequest("invalid JSON body: events must be an array");
+      events = body.events;
+      if (events.length > MAX_JOURNEY_EVENTS) throw new BadRequest(`at most ${MAX_JOURNEY_EVENTS} events per request`);
+      const session = body.session;
+      if (session !== undefined && session !== null) {
+        const id = typeof session === "object" && !Array.isArray(session) ? session.id : undefined;
+        if (id !== undefined && id !== null) {
+          if (typeof id !== "string" || !(validClientId(id, "k_") || validClientId(id, "s_"))) {
+            throw new BadRequest(
+              "session.id must be k_ (a keyed hash of the app's session id) or s_ (a random in-memory id), then 8–64 letters, digits, _ or -",
+            );
+          }
+          sessionId = id;
+        }
+      }
+    } catch (e) {
+      if (e instanceof BadRequest) return error(400, e.message);
+      throw e;
+    }
+    const config = await this.serviceConfig(serviceId);
+    if (!config) return unreachable();
+
+    const now = this.now();
+    const sid = String(serviceId);
+    let derived: string | undefined;
+    let keyHash: string;
+    if (sessionId) {
+      keyHash = sha256Hex(sessionId.startsWith("k_") ? "app" : "page", sid, sessionId);
+    } else {
+      const salt = client.ip ? await this.journeySalt(now) : null;
+      if (client.ip && salt) {
+        derived = sha256Hex(salt, sid, client.ip, client.userAgent);
+        keyHash = derived;
+      } else {
+        // No address, or no salt from the server: the page is its own session.
+        keyHash = sha256Hex("page", sid, page);
+      }
+    }
+    const sampled = inSample(keyHash, config.journeys?.sampleRate ?? 1);
+    if (sampled && events.length > 0) {
+      const record: Omit<JourneyRecord, "seq"> = { at: now, request: body };
+      if (derived) record.derived = derived;
+      if (client.country) record.country = client.country;
+      const seq = Number(this.meta("journey_next_seq") ?? 1);
+      this.setMeta("journey_next_seq", String(seq + 1));
+      this.sql.run("INSERT INTO journey_outbox (seq, body) VALUES (?, ?)", seq, JSON.stringify(record));
+      await this.options.scheduleAlarm(now + DELIVERY_DELAY_MS);
+    }
+    return { status: 200, body: { accepted: events.length, rejected: [], dropped: [], sampled } };
+  }
+
+  /** Today's salt, fetched once a day and kept in memory. */
+  private async journeySalt(now: number): Promise<string | null> {
+    const day = Math.floor(now / DAY_MS);
+    if (this.salt?.day === day) return this.salt.salt;
+    // After a failure, don't make every request wait for the server.
+    if (now < this.saltRetryAt) return null;
+    try {
+      const salt = await this.origin.journeySalt(day);
+      this.salt = salt ? { day, salt } : null;
+      if (!salt) this.saltRetryAt = now + 60_000;
+      return salt;
+    } catch (e) {
+      this.saltRetryAt = now + 60_000;
+      this.log("fetching the journey salt failed", errorText(e));
+      return null;
+    }
+  }
+
   async variations(serviceId: number): Promise<Reply> {
     const config = await this.serviceConfig(serviceId);
     if (!config) return unreachable();
@@ -343,6 +466,24 @@ export class ServiceStore {
       }
     }
 
+    const journeys = this.sql.all<{ seq: number; body: string }>(
+      "SELECT seq, body FROM journey_outbox ORDER BY seq LIMIT ?",
+      JOURNEY_DELIVERY_BATCH,
+    );
+    if (journeys.length > 0) {
+      try {
+        const records = journeys.map((r) => ({ ...(JSON.parse(r.body) as Omit<JourneyRecord, "seq">), seq: r.seq }));
+        const { ackedSeq } = await this.origin.ingestJourneys(serviceId, `${this.source}:journeys`, records);
+        this.sql.run("DELETE FROM journey_outbox WHERE seq <= ?", ackedSeq);
+        this.setMeta("journey_failures", "0");
+        const [left] = this.sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM journey_outbox");
+        if (left && left.n > 0) soon(this.now() + 100);
+      } catch (e) {
+        soon(this.now() + this.retryDelay("journey_failures"));
+        this.log("delivering journeys to Variant failed; will retry", errorText(e));
+      }
+    }
+
     const cursor = this.meta("backfill");
     if (cursor !== "done") {
       try {
@@ -365,6 +506,11 @@ export class ServiceStore {
       }
     }
     if (next !== null) await this.options.scheduleAlarm(next);
+  }
+
+  /** Journey batches recorded but not yet delivered. */
+  pendingJourneys(): number {
+    return this.sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM journey_outbox")[0]?.n ?? 0;
   }
 
   /** Rows recorded but not yet delivered (for tests and diagnostics). */
@@ -545,6 +691,30 @@ function unitIdProblem(unitId: string): string | null {
   if (unitId.trim() === "") return "unitId is required";
   if (utf8Length(unitId) > MAX_UNIT_ID_BYTES) return `unitId is longer than ${MAX_UNIT_ID_BYTES} characters`;
   return null;
+}
+
+/** As the server's sha256_hex: each part followed by a zero byte. */
+function sha256Hex(...parts: string[]): string {
+  const h = createHash("sha256");
+  for (const p of parts) {
+    h.update(p, "utf8");
+    h.update(new Uint8Array([0]));
+  }
+  return h.digest("hex");
+}
+
+/** As the server decides it: the same answer for every batch of a session. */
+function inSample(keyHash: string, rate: number): boolean {
+  if (rate >= 1) return true;
+  const bucket = parseInt(keyHash.slice(0, 8), 16);
+  return bucket / 0xffffffff < rate;
+}
+
+/** A client-made id: a prefix and 8–64 letters, digits, _ or -. */
+function validClientId(s: string, prefix: string): boolean {
+  if (!s.startsWith(prefix)) return false;
+  const rest = s.slice(prefix.length);
+  return rest.length >= 8 && rest.length <= 64 && /^[A-Za-z0-9_-]+$/.test(rest);
 }
 
 function utf8Length(s: string): number {

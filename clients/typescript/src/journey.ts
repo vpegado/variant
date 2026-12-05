@@ -117,7 +117,12 @@ interface JourneyBody {
 
 /** What a journey needs from its client. */
 export interface JourneyTransport {
-  post(body: JourneyBody): Promise<{ rejected?: { index: number; error: string }[]; dropped?: { index: number | null; fields: string[] }[] }>;
+  post(body: JourneyBody): Promise<{
+    rejected?: { index: number; error: string }[];
+    dropped?: { index: number | null; fields: string[] }[];
+    /** False when the session is outside the service's sample. */
+    sampled?: boolean;
+  }>;
   beacon(body: JourneyBody): boolean;
   onError(error: Error): void;
   /** Events are waiting (true) or all sent (false), so the client's `flush()` includes this journey. */
@@ -141,6 +146,7 @@ export class Journey<J extends JourneyShape = AnyJourneys> {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #inflight: Promise<void> | undefined;
   #stopNavigation: (() => void) | undefined;
+  #unsampled = false;
 
   /** @internal Use `VariantClient.journey()`. */
   constructor(transport: JourneyTransport, options: JourneyOptions = {}) {
@@ -280,6 +286,8 @@ export class Journey<J extends JourneyShape = AnyJourneys> {
   }
 
   #push(event: NewEvent): void {
+    // Outside the service's sample: the server keeps nothing of this session.
+    if (this.#unsampled) return;
     try {
       if (this.#queue.length >= MAX_QUEUE) this.#queue.shift();
       this.#queue.push({ ...event, seq: this.#seq++, t: Date.now() } as JourneyEvent);
@@ -319,6 +327,11 @@ export class Journey<J extends JourneyShape = AnyJourneys> {
         this.#transport.onError(new Error(`${what}: dropped ${d.fields.join(", ")} (not in the catalog, or not allowed)`));
       }
       for (const e of events) this.#retried.delete(e.seq);
+      if (res.sampled === false) {
+        this.#unsampled = true;
+        this.#queue = [];
+        this.#transport.pending(false);
+      }
       return true;
     } catch (e) {
       const error = toError(e);

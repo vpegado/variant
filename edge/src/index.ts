@@ -1,12 +1,13 @@
-// Variant's app-facing API on Cloudflare: /api/v1/resolve, /api/v1/events and
-// /api/v1/variations, answered by one SQLite Durable Object per service. The
+// Variant's app-facing API on Cloudflare: /api/v1/resolve, /api/v1/events,
+// /api/v1/journeys and /api/v1/variations, answered by one SQLite Durable
+// Object per service. The
 // Variant server (ORIGIN_URL) stays the source of truth: the dashboard,
 // management API and statistics run there, and receive what the edge records.
 
 import { DurableObject } from "cloudflare:workers";
 import { createHash } from "node:crypto";
 import { HttpOrigin } from "./origin.ts";
-import { ServiceStore, type Reply, type Sql, type SqlValue } from "./store.ts";
+import { ServiceStore, type ClientInfo, type Reply, type Sql, type SqlValue } from "./store.ts";
 
 /** A reply with its body already serialized, as it crosses from the Durable Object to the Worker. */
 interface WireReply {
@@ -32,9 +33,10 @@ const MAX_BODY_BYTES = 256 * 1024;
 const KEY_TTL_MS = 60_000;
 const UNKNOWN_KEY_TTL_MS = 10_000;
 
-const ROUTES: Record<string, { method: string; op: "resolve" | "events" | "variations" }> = {
+const ROUTES: Record<string, { method: string; op: "resolve" | "events" | "journeys" | "variations" }> = {
   "/api/v1/resolve": { method: "POST", op: "resolve" },
   "/api/v1/events": { method: "POST", op: "events" },
+  "/api/v1/journeys": { method: "POST", op: "journeys" },
   "/api/v1/variations": { method: "GET", op: "variations" },
 };
 
@@ -83,7 +85,9 @@ export default {
           ? await service.resolve(serviceId, body)
           : route.op === "events"
             ? await service.events(serviceId, body)
-            : await service.variations(serviceId);
+            : route.op === "journeys"
+              ? await service.journeys(serviceId, body, clientInfo(request))
+              : await service.variations(serviceId);
       return new Response(reply.body, { status: reply.status, headers: { "content-type": "application/json", ...CORS } });
     } catch (e) {
       console.error(`${route.op} failed`, e instanceof Error ? e.stack : e);
@@ -123,6 +127,10 @@ export class ServiceObject extends DurableObject<Env> {
     return wire(await this.store.events(serviceId, body));
   }
 
+  async journeys(serviceId: number, body: string, client: ClientInfo): Promise<WireReply> {
+    return wire(await this.store.journeys(serviceId, body, client));
+  }
+
   async variations(serviceId: number): Promise<WireReply> {
     return wire(await this.store.variations(serviceId));
   }
@@ -130,6 +138,17 @@ export class ServiceObject extends DurableObject<Env> {
   async alarm(): Promise<void> {
     await this.store.alarm();
   }
+}
+
+/** The client's address, user agent and country, as Cloudflare saw them. */
+function clientInfo(request: Request): ClientInfo {
+  const country = request.headers.get("cf-ipcountry")?.trim().toUpperCase() ?? "";
+  return {
+    ip: request.headers.get("cf-connecting-ip")?.trim() || null,
+    userAgent: request.headers.get("user-agent")?.trim() ?? "",
+    // XX and T1 (Tor) are Cloudflare's "unknown".
+    country: /^[A-Z]{2}$/.test(country) && country !== "XX" && country !== "T1" ? country : null,
+  };
 }
 
 // ---------------------------------------------------------------------------

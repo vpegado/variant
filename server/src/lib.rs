@@ -12,6 +12,8 @@ pub mod journeys;
 pub mod manage;
 pub mod manage_api;
 pub mod mcp;
+pub mod paths;
+pub mod rollups;
 pub mod schema;
 pub mod seed;
 pub mod stats;

@@ -331,6 +331,12 @@ fn dashboard_requests(f: &Fixture) -> Vec<(&'static str, String, &'static str, N
             Need::Team(View),
         ),
         (
+            "GET",
+            format!("/dash/services/{s}/journeys/paths?from=%2Fcheckout&direction=previous"),
+            "",
+            Need::Team(View),
+        ),
+        (
             "POST",
             format!("/dash/services/{s}/funnels"),
             FUNNEL,
@@ -568,6 +574,12 @@ fn api_requests(f: &Fixture) -> Vec<(&'static str, String, Option<Value>, Need)>
             Need::Team(View),
         ),
         ("GET", format!("{base}/funnels"), None, Need::Team(View)),
+        (
+            "GET",
+            format!("{base}/journeys/paths?from=%2F"),
+            None,
+            Need::Team(View),
+        ),
         (
             "GET",
             format!("{base}/funnels/f/results?by=variation:r"),

@@ -61,6 +61,38 @@ variant.track(Conversion::new(&user.id, "purchase").value(49.0));
   `Builder` sets the timeout, flush interval, batch size, error hook and your
   own `reqwest::Client`.
 
+## Journeys
+
+Anonymous [user journeys](../../README.md#user-journeys) for funnels: what a
+visit reached, did and whether it succeeded. Make one `Journey` per request or
+task. Names, properties and codes must be in the service's catalog.
+
+```rust
+use variant_client::{JourneyContext, JourneyOptions, OutcomeStatus, ResolveOptions, NO_PROPS};
+
+let journey = variant.journey(JourneyOptions {
+    // The app's per-visit session id (never a user id), sent only as an HMAC
+    // keyed with the API key. Without it, the journey is its own session.
+    session_key: Some(visit_id),
+    // Device class, OS and browser family, language, UTM tags and the
+    // referring domain; sent with the first batch.
+    context: JourneyContext::from_request(Some(&url), referer, user_agent, accept_language),
+});
+journey.navigate("/checkout"); // ids in paths become :id
+let result = variant.resolve(&ctx, ResolveOptions::default().with_journey(&journey)).await;
+journey.interact("code_tab", [("lang", "rust")]);
+journey.outcome("signup", OutcomeStatus::Error, Some("invalid_email"), NO_PROPS);
+```
+
+- Exposures are added to the journey when a resolve that records impressions
+  is given the journey, or with `journey.expose_assignment`.
+- Events are sent in the background with the client's other events, and by
+  `flush()`. A journey dropped by its handler is still sent.
+- What the server refused (undeclared names, values that look like personal
+  data) goes to `on_error`.
+- If the service samples sessions and this one is outside the sample, the
+  journey stops sending.
+
 Run the example against a local server that has the demo seed:
 
 ```sh
