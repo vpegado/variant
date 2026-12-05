@@ -98,6 +98,26 @@ pub fn fmt_time(ms: i64) -> String {
         .unwrap_or_default()
 }
 
+/// A UTC day, like the conversion chart's: `2026-12-05`.
+pub fn fmt_day(ms: i64) -> String {
+    Utc.timestamp_millis_opt(ms)
+        .single()
+        .map(|t| t.format("%Y-%m-%d").to_string())
+        .unwrap_or_default()
+}
+
+/// Percent-encode a query-string value.
+pub fn urlencode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 pub fn fmt_int(n: i64) -> String {
     let s = n.abs().to_string();
     let mut out = String::new();

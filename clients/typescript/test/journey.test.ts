@@ -171,6 +171,12 @@ test("request context keeps UTM tags and another site's domain, nothing more", (
       referrer: "google.com",
     },
   );
+  // utm_term and utm_content only when asked for.
+  const tagged = "https://shop.example/?utm_source=ads&utm_term=Blue+Mugs&utm_content=hero";
+  assert.deepEqual(journeyContext({ url: tagged }), { utm: { source: "ads" } });
+  assert.deepEqual(journeyContext({ url: tagged, utmTermAndContent: true }), {
+    utm: { source: "ads", term: "blue mugs", content: "hero" },
+  });
   // Our own pages as referrer, and no tags: neither is sent.
   assert.deepEqual(journeyContext({ url: "https://shop.example/cart", referrer: "https://shop.example/" }), {});
   assert.deepEqual(fromUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36 Edg/131.0"), {

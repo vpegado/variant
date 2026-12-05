@@ -7,6 +7,7 @@ pub mod config_cache;
 pub mod db;
 pub mod edge;
 pub mod engine;
+pub mod funnels;
 pub mod journeys;
 pub mod manage;
 pub mod manage_api;

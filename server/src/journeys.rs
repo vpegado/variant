@@ -643,12 +643,85 @@ pub struct Utm {
     pub source: Option<String>,
     pub medium: Option<String>,
     pub campaign: Option<String>,
+    /// Only when the service keeps them (they often carry search terms).
+    pub term: Option<String>,
+    pub content: Option<String>,
 }
 
 impl Utm {
     fn is_empty(&self) -> bool {
-        self.source.is_none() && self.medium.is_none() && self.campaign.is_none()
+        self.source.is_none()
+            && self.medium.is_none()
+            && self.campaign.is_none()
+            && self.term.is_none()
+            && self.content.is_none()
     }
+}
+
+/// A service's journey settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JourneySettings {
+    /// Counts drawn from fewer sessions are hidden.
+    pub min_group: i64,
+    /// Keep utm_term and utm_content.
+    pub utm_extended: bool,
+}
+
+impl Default for JourneySettings {
+    fn default() -> Self {
+        Self {
+            min_group: DEFAULT_MIN_GROUP,
+            utm_extended: false,
+        }
+    }
+}
+
+pub const DEFAULT_MIN_GROUP: i64 = 10;
+/// The smallest minimum group size a service can set: 1 would show single sessions.
+pub const LOWEST_MIN_GROUP: i64 = 5;
+
+pub async fn load_settings(db: &Db, service_id: i64) -> db::Result<JourneySettings> {
+    let row: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT journey_min_group, journey_utm_extended FROM services WHERE id = ?1",
+    )
+    .bind(service_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(row
+        .map(|(min_group, utm_extended)| JourneySettings {
+            min_group,
+            utm_extended,
+        })
+        .unwrap_or_default())
+}
+
+pub async fn save_settings(db: &Db, service_id: i64, s: JourneySettings) -> db::Result<()> {
+    sqlx::query(
+        "UPDATE services SET journey_min_group = ?2, journey_utm_extended = ?3 WHERE id = ?1",
+    )
+    .bind(service_id)
+    .bind(s.min_group)
+    .bind(s.utm_extended)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Mark which context parameters are safe to keep on journey sessions.
+pub async fn set_journey_attributes(db: &Db, service_id: i64, keys: &[String]) -> db::Result<()> {
+    let mut tx = db.begin().await?;
+    sqlx::query("UPDATE context_params SET journeys = 0 WHERE service_id = ?1 AND journeys = 1")
+        .bind(service_id)
+        .execute(&mut *tx)
+        .await?;
+    for key in keys {
+        sqlx::query("UPDATE context_params SET journeys = 1 WHERE service_id = ?1 AND key = ?2")
+            .bind(service_id)
+            .bind(key)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -662,6 +735,8 @@ pub struct SessionContext {
     pub utm: Utm,
     pub referrer: Option<String>,
     pub app_version: Option<String>,
+    /// JSON object of the context attributes marked safe for journeys.
+    pub attributes: Option<String>,
 }
 
 const DEVICES: [&str; 4] = ["mobile", "tablet", "desktop", "other"];
@@ -678,6 +753,7 @@ const VIEWPORTS: [&str; 5] = ["<480", "480-767", "768-1023", "1024-1439", ">=144
 fn read_context(
     raw: Option<&Value>,
     meta: &ClientMeta,
+    config: &ServiceConfig,
     dropped: &mut Vec<String>,
 ) -> SessionContext {
     let mut ctx = SessionContext {
@@ -718,7 +794,15 @@ fn read_context(
             source: checked("utm.source", field("source"), 64, true, is_tag, dropped),
             medium: checked("utm.medium", field("medium"), 64, true, is_tag, dropped),
             campaign: checked("utm.campaign", field("campaign"), 64, true, is_tag, dropped),
+            ..Utm::default()
         };
+        if config.journey_settings.utm_extended {
+            ctx.utm.term = checked("utm.term", field("term"), 64, true, is_tag, dropped);
+            ctx.utm.content = checked("utm.content", field("content"), 64, true, is_tag, dropped);
+        }
+    }
+    if let Some(Value::Object(attrs)) = raw.get("attributes") {
+        ctx.attributes = read_attributes(attrs, config, dropped);
     }
     let is_domain = |r: &str| {
         r == "direct"
@@ -743,6 +827,51 @@ fn read_context(
         dropped,
     );
     ctx
+}
+
+/// The context attributes marked safe for journeys, type-checked; strings
+/// pass the PII guard. Others are dropped.
+fn read_attributes(
+    attrs: &Map<String, Value>,
+    config: &ServiceConfig,
+    dropped: &mut Vec<String>,
+) -> Option<String> {
+    let mut kept = BTreeMap::new();
+    for (key, value) in attrs {
+        let field = format!("attributes.{key}");
+        let Some(param) = config
+            .context_params
+            .iter()
+            .find(|p| &p.key == key && p.journeys)
+        else {
+            dropped.push(format!("context.{field}: not marked safe for journeys"));
+            continue;
+        };
+        let v = match (param.kind.as_str(), value) {
+            ("boolean", Value::Bool(_)) => Some(value.clone()),
+            ("number", Value::Number(n)) if n.as_f64().is_some_and(f64::is_finite) => {
+                Some(value.clone())
+            }
+            ("string", Value::String(s)) => checked(
+                &field,
+                Some(s),
+                64,
+                false,
+                |v| !v.chars().any(char::is_control),
+                dropped,
+            )
+            .map(Value::String),
+            (_, Value::Null) => None,
+            _ => {
+                dropped.push(format!("context.{field}: invalid"));
+                None
+            }
+        };
+        if let Some(v) = v {
+            kept.insert(key.clone(), v);
+        }
+    }
+    (!kept.is_empty()).then(|| serde_json::to_string(&kept).expect("serializable"))
 }
 
 /// A free-text context value, if it passes the PII guard, `max` and `valid`;
@@ -1184,7 +1313,7 @@ pub async fn ingest(
     let mut counts: BTreeMap<String, i64> = BTreeMap::new();
     let mut dropped = Vec::new();
     let mut context_dropped = Vec::new();
-    let context = read_context(req.context.as_ref(), &meta, &mut context_dropped);
+    let context = read_context(req.context.as_ref(), &meta, &config, &mut context_dropped);
     for d in &context_dropped {
         let reason = d.rsplit(": ").next().unwrap_or("invalid");
         *counts
@@ -1277,7 +1406,10 @@ struct OpenSession {
     utm_source: Option<String>,
     utm_medium: Option<String>,
     utm_campaign: Option<String>,
+    utm_term: Option<String>,
+    utm_content: Option<String>,
     referrer: Option<String>,
+    attributes: Option<String>,
 }
 
 impl OpenSession {
@@ -1286,6 +1418,8 @@ impl OpenSession {
             source: self.utm_source.clone(),
             medium: self.utm_medium.clone(),
             campaign: self.utm_campaign.clone(),
+            term: self.utm_term.clone(),
+            content: self.utm_content.clone(),
         }
     }
 }
@@ -1420,7 +1554,7 @@ async fn session_for(
     }
 
     let open: Option<OpenSession> = sqlx::query_as(
-        "SELECT id, started_at, utm_source, utm_medium, utm_campaign, referrer FROM journey_sessions
+        "SELECT id, started_at, utm_source, utm_medium, utm_campaign, utm_term, utm_content, referrer, attributes FROM journey_sessions
           WHERE service_id = ?1 AND key_hash = ?2 AND last_seen_at >= ?3
           ORDER BY id DESC LIMIT 1",
     )
@@ -1440,14 +1574,24 @@ async fn session_for(
         Some(s) => {
             if s.utm().is_empty() && !ctx.utm.is_empty() {
                 sqlx::query(
-                    "UPDATE journey_sessions SET utm_source = ?2, utm_medium = ?3, utm_campaign = ?4 WHERE id = ?1",
+                    "UPDATE journey_sessions SET utm_source = ?2, utm_medium = ?3, utm_campaign = ?4,
+                       utm_term = ?5, utm_content = ?6 WHERE id = ?1",
                 )
                 .bind(s.id)
                 .bind(&ctx.utm.source)
                 .bind(&ctx.utm.medium)
                 .bind(&ctx.utm.campaign)
+                .bind(&ctx.utm.term)
+                .bind(&ctx.utm.content)
                 .execute(&mut *conn)
                 .await?;
+            }
+            if s.attributes.is_none() && ctx.attributes.is_some() {
+                sqlx::query("UPDATE journey_sessions SET attributes = ?2 WHERE id = ?1")
+                    .bind(s.id)
+                    .bind(&ctx.attributes)
+                    .execute(&mut *conn)
+                    .await?;
             }
             if s.referrer.is_none() && ctx.referrer.is_some() {
                 sqlx::query("UPDATE journey_sessions SET referrer = ?2 WHERE id = ?1")
@@ -1470,8 +1614,9 @@ async fn session_for(
             sqlx::query_scalar(
                 "INSERT INTO journey_sessions
                    (service_id, key_hash, key_kind, started_at, last_seen_at, device, os, browser, viewport,
-                    language, country, utm_source, utm_medium, utm_campaign, referrer, app_version)
-                 VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                    language, country, utm_source, utm_medium, utm_campaign, referrer, app_version,
+                    utm_term, utm_content, attributes)
+                 VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
                  RETURNING id",
             )
             .bind(service_id)
@@ -1489,6 +1634,9 @@ async fn session_for(
             .bind(&ctx.utm.campaign)
             .bind(&ctx.referrer)
             .bind(&ctx.app_version)
+            .bind(&ctx.utm.term)
+            .bind(&ctx.utm.content)
+            .bind(&ctx.attributes)
             .fetch_one(&mut *conn)
             .await?
         }

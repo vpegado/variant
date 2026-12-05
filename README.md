@@ -210,7 +210,17 @@ about a person:
 
 Each session also has a **context**: device class, OS and browser family (no
 versions), viewport bucket, language, country (behind Cloudflare), UTM source,
-medium and campaign, the referring site's domain, and app version.
+medium and campaign, the referring site's domain, and app version. Two more
+parts are off until a maintainer turns them on in the service's journey
+settings:
+
+- **`utm_term` and `utm_content`.** They often carry what people typed into a
+  search box, so the client reads them only with `utmTermAndContent: true`, and
+  the server drops them unless the service keeps them.
+- **Context attributes** (`context.attributes`, such as `{ "plan": "pro" }`).
+  Only context parameters marked *kept on journeys* are stored, type-checked,
+  and strings pass the same guard as everything else. Mark only parameters
+  that can't identify anyone.
 
 ### What is never collected
 
@@ -260,8 +270,41 @@ loads of the visit carry none, but they join the same session, so their events
 count toward the campaign. A page load with *different* UTM values starts a new
 session, so each session belongs to one campaign.
 
-Funnels and flows in the dashboard are planned (#9); for now the data is in the
-`journey_*` tables.
+### Funnels and the overview
+
+A service's **Journeys** page (linked from the service) shows sessions per day,
+top landing and exit routes, success, error and abandoned counts per outcome
+with daily success rates, and the most common error codes. It also lists the
+catalog, values refused in the last 7 days, and the journey settings.
+
+A **funnel** is 2–10 steps, each a route, interaction or outcome from the
+catalog, optionally narrowed to an outcome's status and up to three declared
+property values. In the dashboard it is written one step per line:
+
+```text
+/products/:id
+interaction add_to_cart position=hero
+outcome checkout success
+```
+
+A session reaches a step when it has matched every step before it, in order
+(or in any order, if the funnel says so), optionally within a most time between
+steps. Results show, per step, sessions, the share of those who started, the
+share of the previous step, and the median time to the next step. They can be
+split by any context field (`device`, `utm_source`, `landing`, …), by a kept
+context attribute (`attr:plan`), or by the variant of an experiment
+(`variation:hero-headline`). A variant split compares finishing the funnel
+against control with the same z-test as experiment results. It counts
+sessions, not units, so treat it as a lens on *how* a variant changes
+behavior; the experiment's own results stay the verdict. Each variation's
+results link to this split.
+
+**Small groups are hidden.** Any count drawn from fewer sessions than the
+service's minimum group size (*k*, default 10, at least 5) is hidden, and so is
+anything computed from it: rates, medians and comparisons. The dashboard shows
+it as `<10`; the APIs return `null`. In breakdowns, groups smaller than *k* are
+merged into "Other", which is hidden too when it is still too small. Raising *k*
+hides more; lowering it to 5 is the least it can be.
 
 ## HTTP API
 
@@ -335,7 +378,8 @@ Lists the service's variations with their status, `payloadSchema` and variants
   "context": {
     "device": "mobile", "os": "iOS", "browser": "Safari", "viewport": "<480", "language": "sv",
     "utm": { "source": "newsletter", "medium": "email", "campaign": "dec-sale" },
-    "referrer": "google.com", "appVersion": "2026.12.1"
+    "referrer": "google.com", "appVersion": "2026.12.1",
+    "attributes": { "plan": "pro" }
   },
   "events": [
     { "type": "navigation", "seq": 0, "t": 1764950400000, "route": "/products/:id" },
@@ -410,7 +454,10 @@ await variant.resolve(ctx, { journey }); // exposures
 await variant.flush();
 ```
 
-Never use a user id as `sessionKey`: it would link visits. With a catalog,
+Context attributes go in `context: { attributes: { plan: "pro" } }`, and
+`utmTermAndContent: true` (in `journey()` or `journeyContext()`) also reads
+`utm_term` and `utm_content`; the service's settings decide whether either is
+kept. Never use a user id as `sessionKey`: it would link visits. With a catalog,
 `variant-types` also writes a `Journeys` interface; pass it as
 `new VariantClient<Variations, Journeys>()` and undeclared names, properties
 and codes fail to compile. See `examples/nextjs-shop` for a server-rendered
@@ -523,6 +570,9 @@ To share it with a team, commit a `.mcp.json` and let each person set
 | `get_results` | per-variant rates, uplift and p-value against control, and a verdict with the sample size still needed |
 | `generate_types` | the same TypeScript `variant-types` writes |
 | `get_journey_catalog`, `declare_journey_events`, `remove_journey_event` | the [journey](#user-journeys) catalog: what apps may send, undeclared names, and refusals by reason |
+| `list_funnels`, `upsert_funnel`, `delete_funnel` | [funnel](#funnels-and-the-overview) definitions, checked against the catalog |
+| `get_funnel_results`, `get_journey_overview` | funnel steps (optionally split by context or variant) and the journeys overview; small counts are `null` |
+| `set_journey_settings` | minimum group size, `utm_term`/`utm_content`, and the context parameters kept on journeys (maintainer) |
 | `list_activity` | recent changes made with tokens |
 
 `upsert_variation` is declarative and idempotent. Every argument besides the
@@ -559,6 +609,9 @@ curl -X PUT http://localhost:8080/api/v1/manage/services/acme%2Fweb%2Fstorefront
 | `POST /services/{service}/variations/{key}/status` | launch |
 | `GET /services/{service}/variations/{key}/results?goal=` | read |
 | `GET`/`POST /services/{service}/journeys/catalog`, `DELETE /services/{service}/journeys/catalog/{kind}?name=` | read / write |
+| `GET /services/{service}/journeys/overview?days=`, `PUT /services/{service}/journeys/settings` | read / write |
+| `GET /services/{service}/funnels`, `PUT`/`DELETE /services/{service}/funnels/{key}` | read / write |
+| `GET /services/{service}/funnels/{key}/results?by=&days=` | read |
 
 ## Cloudflare edge
 

@@ -1083,6 +1083,354 @@
           }
         }
       }
+    },
+    "/api/v1/manage/services/{service}/journeys/overview": {
+      "get": {
+        "operationId": "getJourneyOverview",
+        "summary": "User journeys at a glance",
+        "description": "Scope: `read`. Sessions per day, top landing and exit routes, success, error and abandoned counts per outcome with daily success rates, and top error codes. Counts drawn from fewer sessions than the service's minimum group size are null, and so is anything computed from them.",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "description": "Service id, or its URL-encoded path (acme%2Fweb%2Fstorefront).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "description": "Sessions started in the last days, today included (1–90, default 30).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The overview.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/manage/services/{service}/journeys/settings": {
+      "put": {
+        "operationId": "setJourneySettings",
+        "summary": "Change journey settings",
+        "description": "Scope: `write`; role: maintainer. Fields left out keep their value. Returns the catalog with the settings.",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "description": "Service id, or its URL-encoded path (acme%2Fweb%2Fstorefront).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "minGroupSize": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 1000,
+                    "description": "Counts from fewer sessions are hidden (default 10)."
+                  },
+                  "utmTermAndContent": {
+                    "type": "boolean",
+                    "description": "Keep utm_term and utm_content (default false: they often carry search terms)."
+                  },
+                  "contextAttributes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The context parameters kept on sessions, for breakdowns (replaces the list). Only ones that can't identify anyone."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The catalog and settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/manage/services/{service}/funnels": {
+      "get": {
+        "operationId": "listFunnels",
+        "summary": "The service's funnels",
+        "description": "Scope: `read`.",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "description": "Service id, or its URL-encoded path (acme%2Fweb%2Fstorefront).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The funnels.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/manage/services/{service}/funnels/{key}": {
+      "put": {
+        "operationId": "upsertFunnel",
+        "summary": "Create a funnel, or replace its definition",
+        "description": "Scope: `write`; role: editor. Steps are checked against the journey catalog.",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "description": "Service id, or its URL-encoded path (acme%2Fweb%2Fstorefront).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "The funnel's key.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FunnelSpec"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The funnel.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteFunnel",
+        "summary": "Delete a funnel",
+        "description": "Scope: `write`; role: editor. No journey data is deleted.",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "description": "Service id, or its URL-encoded path (acme%2Fweb%2Fstorefront).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "The funnel's key.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/manage/services/{service}/funnels/{key}/results": {
+      "get": {
+        "operationId": "getFunnelResults",
+        "summary": "Sessions reaching each step of a funnel",
+        "description": "Scope: `read`. Per step: sessions, share of the first step and of the previous one, median time to the next step. Split by a session field, a context attribute or the variant of an experiment; groups smaller than the minimum are merged into Other, and variants carry versusControl (uplift and p-value, first step to last). Counts drawn from fewer sessions than the service's minimum group size are null, and so is anything computed from them.",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "description": "Service id, or its URL-encoded path (acme%2Fweb%2Fstorefront).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "The funnel's key.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "description": "Sessions started in the last days, today included (1–90, default 30).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "required": false,
+            "description": "device, os, browser, viewport, language, country, utm_source, utm_medium, utm_campaign, utm_term, utm_content, referrer, landing, app_version, attr:<context parameter> or variation:<key>.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The funnel's results.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1243,6 +1591,74 @@
             "items": {
               "$ref": "#/components/schemas/Condition"
             }
+          }
+        }
+      },
+      "FunnelSpec": {
+        "type": "object",
+        "required": [
+          "name",
+          "steps"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "name"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "navigation",
+                    "interaction",
+                    "outcome"
+                  ]
+                },
+                "name": {
+                  "type": "string",
+                  "description": "A route template for navigation (/checkout), else the interaction or outcome name, from the journey catalog."
+                },
+                "status": {
+                  "enum": [
+                    "success",
+                    "error",
+                    "abandoned"
+                  ],
+                  "description": "Outcome steps only."
+                },
+                "props": {
+                  "type": "object",
+                  "maxProperties": 3,
+                  "description": "Declared property values to match; numbers by bucket label (1..5)."
+                }
+              }
+            }
+          },
+          "ordered": {
+            "type": "boolean",
+            "default": true,
+            "description": "Each step after the one before it; false: in any order."
+          },
+          "maxGapMinutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1440,
+            "description": "Ordered funnels: the most time between two steps."
           }
         }
       }

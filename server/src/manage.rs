@@ -18,6 +18,7 @@ use crate::access::{Denied, Level, Perms};
 use crate::codegen::{self, TypeInput};
 use crate::db::{self, Db, ServicePath, Variant, Variation};
 use crate::engine::{self, Condition, Status};
+use crate::funnels;
 use crate::journeys::{self, EntrySpec, Kind};
 use crate::schema::{self, Field, FieldType};
 use crate::stats::{self, Counts};
@@ -397,7 +398,7 @@ impl Manager<'_> {
         let params: Vec<Value> = db::list_context_params(self.db, s.id)
             .await?
             .into_iter()
-            .map(|p| json!({ "key": p.key, "type": p.kind, "description": p.description }))
+            .map(|p| json!({ "key": p.key, "type": p.kind, "description": p.description, "keptOnJourneys": p.journeys }))
             .collect();
         let variations: Vec<Value> = db::list_variation_summaries(self.db, s.id)
             .await?
@@ -756,8 +757,20 @@ impl Manager<'_> {
             .into_iter()
             .map(|(reason, n)| (reason, json!(n)))
             .collect();
+        let settings = journeys::load_settings(self.db, s.id).await?;
+        let attributes: Vec<String> = db::list_context_params(self.db, s.id)
+            .await?
+            .into_iter()
+            .filter(|p| p.journeys)
+            .map(|p| p.key)
+            .collect();
         Ok(json!({
             "service": s.path(),
+            "settings": {
+                "minGroupSize": settings.min_group,
+                "utmTermAndContent": settings.utm_extended,
+                "contextAttributes": attributes,
+            },
             "declared": declared.into_iter().map(|e| e.spec).collect::<Vec<_>>(),
             "undeclared": undeclared.into_iter()
                 .map(|e| json!({ "kind": e.spec.kind, "name": e.spec.name }))
@@ -799,6 +812,197 @@ impl Manager<'_> {
             None,
         )
         .await?;
+        self.catalog_view(&s).await
+    }
+
+    /// The service's funnels.
+    pub async fn list_funnels(&self, service: &str) -> ManageResult<Value> {
+        self.actor.require(Scope::Read)?;
+        let s = self.find_service(service).await?;
+        let list: Vec<Value> = funnels::list(self.db, s.id)
+            .await?
+            .iter()
+            .map(|f| self.funnel_view(&s, f))
+            .collect();
+        Ok(json!({ "service": s.path(), "funnels": list }))
+    }
+
+    fn funnel_view(&self, s: &ServicePath, f: &funnels::Funnel) -> Value {
+        let mut v = serde_json::to_value(&f.spec).expect("serializable");
+        v["key"] = json!(f.key);
+        v["dashboardUrl"] = json!(self.url(&format!("/services/{}/funnels/{}", s.id, f.id)));
+        v
+    }
+
+    /// Create a funnel, or replace the one with this key.
+    pub async fn upsert_funnel(
+        &self,
+        service: &str,
+        key: &str,
+        spec: funnels::FunnelSpec,
+    ) -> ManageResult<Value> {
+        self.actor.require(Scope::Write)?;
+        let s = self.find_service(service).await?;
+        self.need_team(&s, Level::Edit)?;
+        let key = key.trim();
+        if !db::valid_key(key) {
+            return invalid(
+                "funnel keys use lowercase letters, digits, - and _ (e.g. checkout), starting with a letter or digit",
+            );
+        }
+        let catalog = journeys::list_catalog(self.db, s.id).await?;
+        funnels::check(&spec, &catalog).map_err(ManageError::Invalid)?;
+        let existed = funnels::find(self.db, s.id, key).await?.is_some();
+        let id = funnels::upsert(self.db, s.id, key, &spec).await?;
+        self.audit(
+            if existed {
+                "funnel.update"
+            } else {
+                "funnel.create"
+            },
+            &format!(
+                "{} funnel {key} ({} steps) in {}",
+                if existed { "Updated" } else { "Created" },
+                spec.steps.len(),
+                s.path()
+            ),
+            Some(s.id),
+            None,
+        )
+        .await?;
+        let f = funnels::get(self.db, id).await?.ok_or_else(|| {
+            ManageError::NotFound(format!("funnel {key} disappeared while saving"))
+        })?;
+        Ok(self.funnel_view(&s, &f))
+    }
+
+    pub async fn delete_funnel(&self, service: &str, key: &str) -> ManageResult<Value> {
+        self.actor.require(Scope::Write)?;
+        let s = self.find_service(service).await?;
+        self.need_team(&s, Level::Edit)?;
+        let f = self.find_funnel(&s, key).await?;
+        funnels::delete(self.db, f.id).await?;
+        self.audit(
+            "funnel.delete",
+            &format!("Deleted funnel {key} in {}", s.path()),
+            Some(s.id),
+            None,
+        )
+        .await?;
+        Ok(json!({ "service": s.path(), "deleted": key }))
+    }
+
+    async fn find_funnel(&self, s: &ServicePath, key: &str) -> ManageResult<funnels::Funnel> {
+        funnels::find(self.db, s.id, key).await?.ok_or_else(|| {
+            ManageError::NotFound(format!(
+                "{} has no funnel “{key}” (list_funnels lists them)",
+                s.path()
+            ))
+        })
+    }
+
+    /// A funnel's step counts and rates over the last `days`, optionally split
+    /// by a session field, context attribute or variation.
+    pub async fn funnel_results(
+        &self,
+        service: &str,
+        key: &str,
+        by: Option<&str>,
+        days: Option<i64>,
+    ) -> ManageResult<Value> {
+        self.actor.require(Scope::Read)?;
+        let s = self.find_service(service).await?;
+        let f = self.find_funnel(&s, key).await?;
+        let by = funnels::Breakdown::parse(self.db, s.id, by.unwrap_or_default())
+            .await
+            .map_err(ManageError::Invalid)?;
+        let settings = journeys::load_settings(self.db, s.id).await?;
+        let window = funnels::Window::last_days(days.unwrap_or(funnels::DEFAULT_DAYS));
+        let result = funnels::compute(self.db, &f, settings, window, by.as_ref()).await?;
+        let mut v = serde_json::to_value(&result).expect("serializable");
+        v["funnel"] = self.funnel_view(&s, &f);
+        v["note"] = json!(format!(
+            "Counts from fewer than {} sessions are null (hidden), and so are rates and medians computed from them. \
+             versusControl compares the first step to the last against control; don't call a difference real unless significant is true.",
+            settings.min_group
+        ));
+        Ok(v)
+    }
+
+    /// Sessions per day, landing and exit routes, outcome rates and top error codes.
+    pub async fn journey_overview(&self, service: &str, days: Option<i64>) -> ManageResult<Value> {
+        self.actor.require(Scope::Read)?;
+        let s = self.find_service(service).await?;
+        let settings = journeys::load_settings(self.db, s.id).await?;
+        let window = funnels::Window::last_days(days.unwrap_or(funnels::DEFAULT_DAYS));
+        let overview = funnels::overview(self.db, s.id, settings, window).await?;
+        let mut v = serde_json::to_value(&overview).expect("serializable");
+        v["service"] = json!(s.path());
+        v["dashboardUrl"] = json!(self.url(&format!("/services/{}/journeys", s.id)));
+        Ok(v)
+    }
+
+    /// Change journey settings: the minimum group size, whether utm_term and
+    /// utm_content are kept, and which context parameters are kept on sessions.
+    pub async fn set_journey_settings(
+        &self,
+        service: &str,
+        min_group: Option<i64>,
+        utm_extended: Option<bool>,
+        context_attributes: Option<Vec<String>>,
+    ) -> ManageResult<Value> {
+        self.actor.require(Scope::Write)?;
+        let s = self.find_service(service).await?;
+        self.need_team(&s, Level::Maintain)?;
+        let mut settings = journeys::load_settings(self.db, s.id).await?;
+        let mut changes = Vec::new();
+        if let Some(k) = min_group {
+            if !(journeys::LOWEST_MIN_GROUP..=1000).contains(&k) {
+                return invalid(format!(
+                    "the minimum group size is {}–1000 sessions",
+                    journeys::LOWEST_MIN_GROUP
+                ));
+            }
+            settings.min_group = k;
+            changes.push(format!("minimum group size {k}"));
+        }
+        if let Some(on) = utm_extended {
+            settings.utm_extended = on;
+            changes.push(format!(
+                "utm_term and utm_content {}",
+                if on { "kept" } else { "dropped" }
+            ));
+        }
+        journeys::save_settings(self.db, s.id, settings).await?;
+        if let Some(keys) = &context_attributes {
+            let params = db::list_context_params(self.db, s.id).await?;
+            for key in keys {
+                if !params.iter().any(|p| &p.key == key) {
+                    return invalid(format!(
+                        "{} has no context parameter “{key}” (add_context_parameter adds one)",
+                        s.path()
+                    ));
+                }
+            }
+            journeys::set_journey_attributes(self.db, s.id, keys).await?;
+            changes.push(format!(
+                "context attributes kept: {}",
+                if keys.is_empty() {
+                    "none".into()
+                } else {
+                    keys.join(", ")
+                }
+            ));
+        }
+        if !changes.is_empty() {
+            self.audit(
+                "journey_settings.update",
+                &format!("Journey settings of {}: {}", s.path(), changes.join("; ")),
+                Some(s.id),
+                None,
+            )
+            .await?;
+        }
         self.catalog_view(&s).await
     }
 

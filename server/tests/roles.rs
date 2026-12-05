@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use variant_server::access::Level;
 use variant_server::engine::Status;
-use variant_server::{AppState, app, db};
+use variant_server::{AppState, app, db, funnels, journeys};
 
 // ---------------------------------------------------------------------------
 // Fixture: organization acme with teams t1 and t2. t1 has service s with a
@@ -82,6 +82,8 @@ struct Fixture {
     s: i64,
     d: i64,
     r: i64,
+    /// A funnel of s.
+    fu: i64,
     users: Vec<(Role, i64)>,
     _dir: TempDir,
 }
@@ -133,6 +135,17 @@ async fn fixture() -> Fixture {
     db::set_variation_status(&pool, r, Status::Running, None)
         .await
         .unwrap();
+    for route in ["/", "/checkout"] {
+        let spec: journeys::EntrySpec =
+            serde_json::from_value(json!({ "kind": "route", "name": route })).unwrap();
+        journeys::declare(&pool, s, &spec).await.unwrap();
+    }
+    let funnel: funnels::FunnelSpec = serde_json::from_value(json!({
+        "name": "Checkout",
+        "steps": [{ "kind": "navigation", "name": "/" }, { "kind": "navigation", "name": "/checkout" }]
+    }))
+    .unwrap();
+    let fu = funnels::upsert(&pool, s, "f", &funnel).await.unwrap();
     let id = |role: Role| users.iter().find(|(r, _)| *r == role).unwrap().1;
     db::set_org_member(&pool, org, id(Role::Owner), "owner")
         .await
@@ -176,6 +189,7 @@ async fn fixture() -> Fixture {
         s,
         d,
         r,
+        fu,
         users,
         _dir: TempDir(dir),
     }
@@ -295,7 +309,8 @@ fn outcome(status: StatusCode) -> Expect {
 /// what later ones need (deletions last, broadest last).
 fn dashboard_requests(f: &Fixture) -> Vec<(&'static str, String, &'static str, Need)> {
     use Level::*;
-    let (o, t1, t2, s, d, r) = (f.org, f.t1, f.t2, f.s, f.d, f.r);
+    let (o, t1, t2, s, d, r, fu) = (f.org, f.t1, f.t2, f.s, f.d, f.r, f.fu);
+    const FUNNEL: &str = "name=Second&steps=%2F%0A%2Fcheckout&ordered=1";
     vec![
         ("GET", "/dash".into(), "", Need::SignedIn),
         ("GET", "/dash/tokens".into(), "", Need::SignedIn),
@@ -303,6 +318,42 @@ fn dashboard_requests(f: &Fixture) -> Vec<(&'static str, String, &'static str, N
         ("GET", format!("/dash/teams/{t1}"), "", Need::Team(View)),
         ("GET", format!("/dash/services/{s}"), "", Need::Team(View)),
         ("GET", format!("/dash/variations/{d}"), "", Need::Team(View)),
+        (
+            "GET",
+            format!("/dash/services/{s}/journeys"),
+            "",
+            Need::Team(View),
+        ),
+        (
+            "GET",
+            format!("/dash/services/{s}/funnels/{fu}?by=device"),
+            "",
+            Need::Team(View),
+        ),
+        (
+            "POST",
+            format!("/dash/services/{s}/funnels"),
+            FUNNEL,
+            Need::Team(Edit),
+        ),
+        (
+            "POST",
+            format!("/dash/services/{s}/funnels/{fu}"),
+            "name=Checkout&key=f&steps=%2F%0A%2Fcheckout",
+            Need::Team(Edit),
+        ),
+        (
+            "POST",
+            format!("/dash/services/{s}/journeys/settings"),
+            "min_group=20&utm_extended=1",
+            Need::Team(Maintain),
+        ),
+        (
+            "DELETE",
+            format!("/dash/services/{s}/funnels/{fu}"),
+            "",
+            Need::Team(Edit),
+        ),
         (
             "GET",
             format!("/dash/variations/{r}/stats"),
@@ -504,6 +555,51 @@ fn api_requests(f: &Fixture) -> Vec<(&'static str, String, Option<Value>, Need)>
         ),
         ("GET", format!("{base}/types"), None, Need::Team(View)),
         ("GET", format!("{base}/activity"), None, Need::Team(View)),
+        (
+            "GET",
+            format!("{base}/journeys/catalog"),
+            None,
+            Need::Team(View),
+        ),
+        (
+            "GET",
+            format!("{base}/journeys/overview?days=7"),
+            None,
+            Need::Team(View),
+        ),
+        ("GET", format!("{base}/funnels"), None, Need::Team(View)),
+        (
+            "GET",
+            format!("{base}/funnels/f/results?by=variation:r"),
+            None,
+            Need::Team(View),
+        ),
+        (
+            "PUT",
+            format!("{base}/funnels/second"),
+            Some(json!({ "name": "Second", "steps": [
+                { "kind": "navigation", "name": "/checkout" }, { "kind": "navigation", "name": "/" }
+            ] })),
+            Need::Team(Edit),
+        ),
+        (
+            "DELETE",
+            format!("{base}/funnels/f"),
+            None,
+            Need::Team(Edit),
+        ),
+        (
+            "POST",
+            format!("{base}/journeys/catalog"),
+            Some(json!({ "entries": [{ "kind": "interaction", "name": "buy_click" }] })),
+            Need::Team(Maintain),
+        ),
+        (
+            "PUT",
+            format!("{base}/journeys/settings"),
+            Some(json!({ "minGroupSize": 20 })),
+            Need::Team(Maintain),
+        ),
         (
             "PUT",
             format!("{base}/variations/d"),
