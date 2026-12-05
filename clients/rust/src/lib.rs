@@ -43,6 +43,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::Notify;
 
+mod journey;
+pub use journey::{
+    Journey, JourneyContext, JourneyOptions, NO_PROPS, OutcomeStatus, Utm, from_user_agent,
+    normalize_route,
+};
+
 /// Most events kept while the server is unreachable; the oldest are dropped first.
 const MAX_QUEUE: usize = 1000;
 /// The server accepts at most this many events per request.
@@ -184,9 +190,18 @@ pub struct ResolveOptions {
     /// false when resolving ahead of rendering, and call
     /// [`VariantClient::track_impression`] once the variant is shown.
     pub track_impressions: Option<bool>,
+    /// Add exposures for the variants this unit is in to a journey (with
+    /// impressions; when deferred, call [`Journey::expose`] as they are shown).
+    pub journey: Option<Journey>,
 }
 
 impl ResolveOptions {
+    /// Record the exposures on this journey too.
+    pub fn with_journey(mut self, journey: &Journey) -> Self {
+        self.journey = Some(journey.clone());
+        self
+    }
+
     pub fn only<I, S>(variations: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -194,7 +209,7 @@ impl ResolveOptions {
     {
         Self {
             variations: Some(variations.into_iter().map(Into::into).collect()),
-            track_impressions: None,
+            ..Self::default()
         }
     }
 
@@ -413,6 +428,7 @@ impl Builder {
                 wake: Arc::new(Notify::new()),
                 worker_started: Mutex::new(false),
                 send_lock: tokio::sync::Mutex::new(()),
+                journeys: Mutex::new(Vec::new()),
             }),
         })
     }
@@ -446,6 +462,9 @@ struct Inner {
     worker_started: Mutex<bool>,
     /// Sends one batch at a time, so events arrive in order.
     send_lock: tokio::sync::Mutex<()>,
+    /// Journeys with events to send; kept until they are sent, so a handler
+    /// can drop its journey.
+    journeys: Mutex<Vec<Arc<journey::Shared>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -505,12 +524,18 @@ impl VariantClient {
                 for w in &r.warnings {
                     self.inner.report(&Error::Warning(w.clone()));
                 }
-                ResolveResult {
+                let result = ResolveResult {
                     unit_id: r.unit_id,
                     assignments: r.assignments,
                     warnings: r.warnings,
                     error: None,
+                };
+                if let Some(journey) = &options.journey
+                    && options.track_impressions != Some(false)
+                {
+                    journey.expose_result(&result);
                 }
+                result
             }
             Err(e) => {
                 self.inner.report(&e);
@@ -564,6 +589,12 @@ impl VariantClient {
             self.inner.report(&e);
         }
         assignment
+    }
+
+    /// Start a journey: one per page load or request. See [`Journey`].
+    pub fn journey(&self, options: JourneyOptions) -> Journey {
+        self.ensure_worker();
+        Journey::new(&self.inner, &self.inner.api_key, options)
     }
 
     /// List the service's variations with their payload schemas.
@@ -685,7 +716,29 @@ impl Inner {
         (self.on_error)(e);
     }
 
+    /// Keep a journey that has events until they are sent.
+    fn watch_journey(&self, journey: &Journey) {
+        let mut list = self.journeys.lock().expect("journeys lock");
+        if !list.iter().any(|j| Arc::ptr_eq(j, journey.shared())) {
+            list.push(Arc::clone(journey.shared()));
+        }
+    }
+
     async fn flush(&self) {
+        self.flush_events().await;
+        let journeys: Vec<Arc<journey::Shared>> =
+            self.journeys.lock().expect("journeys lock").clone();
+        for j in &journeys {
+            j.flush().await;
+        }
+        // Forget journeys that are sent; a journey still in use registers again.
+        self.journeys
+            .lock()
+            .expect("journeys lock")
+            .retain(|j| j.has_pending());
+    }
+
+    async fn flush_events(&self) {
         let _guard = self.send_lock.lock().await;
         loop {
             let batch: Vec<QueuedEvent> = {

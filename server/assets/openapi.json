@@ -1088,7 +1088,7 @@
       "get": {
         "operationId": "getJourneyOverview",
         "summary": "User journeys at a glance",
-        "description": "Scope: `read`. Sessions per day, top landing and exit routes, success, error and abandoned counts per outcome with daily success rates, and top error codes. Counts drawn from fewer sessions than the service's minimum group size are null, and so is anything computed from them.",
+        "description": "Scope: `read`. Sessions per day, top landing and exit routes, success, error and abandoned counts per outcome with daily success rates, and top error codes. Counts drawn from fewer sessions than the service's minimum group size are null, and so is anything computed from them. Each day is counted from its daily rollup once it has one, so results don't change when raw sessions are deleted after the retention period.",
         "parameters": [
           {
             "name": "service",
@@ -1103,7 +1103,93 @@
             "name": "days",
             "in": "query",
             "required": false,
-            "description": "Sessions started in the last days, today included (1–90, default 30).",
+            "description": "Sessions started in the last days, today included (1–400, default 30). Days past the service's retention come from daily rollups.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 400
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The overview.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/manage/services/{service}/journeys/paths": {
+      "get": {
+        "operationId": "getJourneyPaths",
+        "summary": "Most common paths from or to a step",
+        "description": "Scope: `read`. From the first time each session reaches the step, the most common next (or previous) steps, up to 3 deep. Repeats of one step in a row count once; `(exit)` and `(entry)` mark where sessions ended or began. Paths from fewer sessions than the minimum group size are merged into `other`, which is null if it is small too.",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "description": "Service id, or its URL-encoded path (acme%2Fweb%2Fstorefront).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "description": "The step, written as a funnel step: /checkout, interaction buy_click, outcome purchase error.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "description": "next (default) or previous.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "next",
+                "previous"
+              ]
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "required": false,
+            "description": "Steps after (or before) the anchor (1–3, default 3).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "description": "Sessions started in the last days, today included (1–90, default 30), and no further back than the service's retention.",
             "schema": {
               "type": "integer",
               "minimum": 1,
@@ -1113,7 +1199,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The overview.",
+            "description": "The paths: sessions that reached the step, the top paths with their sessions and share, and other.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1170,6 +1256,18 @@
                   "utmTermAndContent": {
                     "type": "boolean",
                     "description": "Keep utm_term and utm_content (default false: they often carry search terms)."
+                  },
+                  "retentionDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 400,
+                    "description": "Days raw sessions are kept (default 30). Funnels and paths reach back this far; the overview is kept as daily rollups beyond it."
+                  },
+                  "sampleRate": {
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 1,
+                    "description": "Share of sessions recorded (default 1). Decided per session, so a sampled session is kept whole; clients stop sending when a reply says sampled: false."
                   },
                   "contextAttributes": {
                     "type": "array",
@@ -1389,7 +1487,7 @@
             "name": "days",
             "in": "query",
             "required": false,
-            "description": "Sessions started in the last days, today included (1–90, default 30).",
+            "description": "Sessions started in the last days, today included (1–90, default 30), and no further back than the service's retention.",
             "schema": {
               "type": "integer",
               "minimum": 1,

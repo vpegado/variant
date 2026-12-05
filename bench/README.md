@@ -142,3 +142,31 @@ On a laptop (NVMe SSD, release build), one experiment:
 
 Rows are bulk-inserted with the event indexes dropped, then the indexes are
 rebuilt. About 88 MB per million events, indexes included.
+
+## User journeys as data grows
+
+`variant-bench journeys` measures [user journeys](../README.md#user-journeys)
+([issue #9](https://github.com/vpegado/variant/issues/9)):
+
+```sh
+./target/release/variant-bench journeys --label laptop
+```
+
+For each size in `--sizes` (default `10k,100k,1M` sessions) it generates a
+service with one running experiment and a journey catalog. It then fills that
+many sessions over the last 28 days, shaped like a shop: the home page, the
+about page, products, buy clicks, the cart, checkout, purchases and some
+payment errors, about 4.5 events each. Every session is exposed to a variant,
+and a 3-step funnel (home → buy click → purchase) is defined. The daily
+rollups are made as the server's hourly job makes them, and timed. Then, on
+a release server on a copy:
+
+- **Dashboard:** the journeys overview, the funnel, the funnel split by
+  variant, and the paths 3 steps on from the home page, all over 30 days,
+  `--runs` times each.
+- **Ingest:** `POST /api/v1/journeys` with each of `--clients` (default
+  `1,8,32`) for `--duration` seconds. Every request is a new visit with
+  5 events, so it also creates a session and a page.
+- **Size:** the journey tables and their indexes, per million events.
+
+Results go to `results/<label>-journeys-<time>.md` and `.json`.

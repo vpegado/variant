@@ -165,6 +165,7 @@ async fn main() -> anyhow::Result<()> {
             };
             let (db, writer) = (state.db.clone(), state.writer.clone());
             writer.start(&db);
+            variant_server::rollups::spawn(db.clone(), writer.clone());
             let listener = tokio::net::TcpListener::bind(&bind)
                 .await
                 .with_context(|| format!("binding {bind}"))?;

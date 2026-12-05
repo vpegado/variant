@@ -270,12 +270,13 @@ loads of the visit carry none, but they join the same session, so their events
 count toward the campaign. A page load with *different* UTM values starts a new
 session, so each session belongs to one campaign.
 
-### Funnels and the overview
+### Funnels, paths and the overview
 
 A service's **Journeys** page (linked from the service) shows sessions per day,
 top landing and exit routes, success, error and abandoned counts per outcome
-with daily success rates, and the most common error codes. It also lists the
-catalog, values refused in the last 7 days, and the journey settings.
+with daily success rates, and the most common error codes, for up to 365 days.
+It also lists the catalog, values refused in the last 7 days, and the journey
+settings.
 
 A **funnel** is 2–10 steps, each a route, interaction or outcome from the
 catalog, optionally narrowed to an outcome's status and up to three declared
@@ -305,6 +306,51 @@ anything computed from it: rates, medians and comparisons. The dashboard shows
 it as `<10`; the APIs return `null`. In breakdowns, groups smaller than *k* are
 merged into "Other", which is hidden too when it is still too small. Raising *k*
 hides more; lowering it to 5 is the least it can be.
+
+**Paths** answer "what do people do after the cart?" or "where do people come
+from before an error?". From the first time each session reaches a chosen step,
+they show the most common next (or previous) steps, up to 3 deep. A step
+repeated in a row counts once, and `(exit)` or `(entry)` marks where sessions
+ended or began. Paths from fewer than *k* sessions are merged into "Other".
+
+### Retention, rollups and sampling
+
+- **Retention.** Raw sessions are kept for 30 days by default (1–400, set per
+  service), then deleted by an hourly job. Funnels and paths reach back as far
+  as the raw data.
+- **Daily rollups.** Before deleting, the job keeps each finished day's counts
+  for the overview: sessions, landing and exit routes, outcomes by status, and
+  error codes. A rollup holds counts per day and name, nothing per session.
+  Each day of the overview is counted from its rollup once it has one, so the
+  overview is the same before and after raw data is deleted, and reaches back
+  past the retention period.
+- **Sampling.** A service can record a share of sessions (1–100 %). The
+  decision is made per session from its key, so a sampled session is kept
+  whole and funnels stay correct. Replies to batches outside the sample say
+  `"sampled": false`, and the clients stop sending for that page or journey.
+  The overview, funnels and paths then count the sample; the dashboard says
+  so.
+
+### Journeys and privacy
+
+For operators who need to say what is stored:
+
+- **What a row holds.** A session holds its time, event count, the coarse
+  context above, and a hash used to find it while it is open. The hash is
+  cleared when the session ends. Events hold a catalog name, a status,
+  declared property values and codes, and the variant shown.
+- **What never arrives.** No IP address, user agent, cookie, unit id or user
+  id is stored. Clients store nothing in the browser. Free strings pass the
+  personal-data guard, and properties come from the catalog's allow-list.
+- **Behind the edge.** The [edge](#cloudflare-edge) hashes sessions itself,
+  with the server's salt for the day, and sends the server only the hash and
+  the country. The salt is kept in memory, never on disk.
+- **How long.** Raw sessions are deleted after the service's retention
+  (30 days by default); daily rollups have no per-session data.
+- **What people see.** Counts from fewer than *k* sessions are hidden in the
+  dashboard, the management API and MCP.
+- **Less data.** Sampling records fewer sessions; context attributes,
+  `utm_term` and `utm_content` stay off until a maintainer turns them on.
 
 ## HTTP API
 
@@ -399,8 +445,10 @@ Lists the service's variations with their status, `payloadSchema` and variants
   the last day) is optional. Up to 500 events per request.
 
 The response is `{ "accepted": n, "rejected": [{ "index": i, "error": "…" }],
-"dropped": [{ "index": i, "fields": ["props.colour"] }] }`; an index of `null`
-in `dropped` is the context.
+"dropped": [{ "index": i, "fields": ["props.colour"] }], "sampled": true }`; an
+index of `null` in `dropped` is the context. `"sampled": false` means the
+session is outside the service's sample: its events were not recorded, and the
+clients stop sending them.
 
 ### `GET /api/v1/journeys/catalog`
 
@@ -504,9 +552,27 @@ It behaves like the TypeScript client:
 - it uses deferred impressions when a variant may not be shown;
 - it sends events in batches from a background task, retrying once on network errors.
 
+It also records [journeys](#user-journeys), one `Journey` per request or task.
+Without a session key, each journey is its own session; with one, an HMAC of
+the app's own per-visit id joins a visit's requests:
+
+```rust
+let journey = variant.journey(JourneyOptions {
+    session_key: Some(visit_id.clone()), // hashed before sending
+    context: JourneyContext::from_request(Some(&url), referer, user_agent, accept_language),
+});
+journey.navigate("/checkout");
+let hero = variant
+    .resolve(&ctx, ResolveOptions::default().with_journey(&journey)) // exposures
+    .await;
+journey.outcome("checkout", OutcomeStatus::Error, Some("card_declined"), NO_PROPS);
+// Sent in the background, and by flush().
+```
+
 See [`clients/rust/README.md`](clients/rust/README.md). For a full app, see
 [`examples/rust-landing`](examples/rust-landing): Variant's own marketing page
-in axum and htmx, which A/B tests its hero and records signups as conversions.
+in axum and htmx. It A/B tests its hero, records signups as conversions, and
+records journeys for a signup funnel.
 
 ## Agents, MCP and the management API
 
@@ -570,9 +636,9 @@ To share it with a team, commit a `.mcp.json` and let each person set
 | `get_results` | per-variant rates, uplift and p-value against control, and a verdict with the sample size still needed |
 | `generate_types` | the same TypeScript `variant-types` writes |
 | `get_journey_catalog`, `declare_journey_events`, `remove_journey_event` | the [journey](#user-journeys) catalog: what apps may send, undeclared names, and refusals by reason |
-| `list_funnels`, `upsert_funnel`, `delete_funnel` | [funnel](#funnels-and-the-overview) definitions, checked against the catalog |
-| `get_funnel_results`, `get_journey_overview` | funnel steps (optionally split by context or variant) and the journeys overview; small counts are `null` |
-| `set_journey_settings` | minimum group size, `utm_term`/`utm_content`, and the context parameters kept on journeys (maintainer) |
+| `list_funnels`, `upsert_funnel`, `delete_funnel` | [funnel](#funnels-paths-and-the-overview) definitions, checked against the catalog |
+| `get_funnel_results`, `get_journey_overview`, `get_journey_paths` | funnel steps (optionally split by context or variant), the journeys overview, and the most common paths from or to a step; small counts are `null` |
+| `set_journey_settings` | minimum group size, retention, sample rate, `utm_term`/`utm_content`, and the context parameters kept on journeys (maintainer) |
 | `list_activity` | recent changes made with tokens |
 
 `upsert_variation` is declarative and idempotent. Every argument besides the
@@ -610,13 +676,14 @@ curl -X PUT http://localhost:8080/api/v1/manage/services/acme%2Fweb%2Fstorefront
 | `GET /services/{service}/variations/{key}/results?goal=` | read |
 | `GET`/`POST /services/{service}/journeys/catalog`, `DELETE /services/{service}/journeys/catalog/{kind}?name=` | read / write |
 | `GET /services/{service}/journeys/overview?days=`, `PUT /services/{service}/journeys/settings` | read / write |
+| `GET /services/{service}/journeys/paths?from=&direction=&depth=&days=` | read |
 | `GET /services/{service}/funnels`, `PUT`/`DELETE /services/{service}/funnels/{key}` | read / write |
 | `GET /services/{service}/funnels/{key}/results?by=&days=` | read |
 
 ## Cloudflare edge
 
-[`edge/`](edge) serves `resolve`, `events` and `variations` from Cloudflare
-Workers, with one SQLite Durable Object per service. Apps point their client
+[`edge/`](edge) serves `resolve`, `events`, `journeys` and `variations` from
+Cloudflare Workers, with one SQLite Durable Object per service. Apps point their client
 at the Worker instead of the server and keep their API keys. The server stays
 the source of truth for configuration and statistics:
 
@@ -624,6 +691,8 @@ the source of truth for configuration and statistics:
   for 10 seconds.
 - On first use, it imports the assignments the server already made.
 - It delivers what it records back to the server, exactly once.
+- For journeys it adds the country and, for clients without a session id, a
+  session hash made with the day's salt, so client addresses stay at the edge.
 
 The dashboard therefore works as before. Its engine is a TypeScript port of
 the Rust engine, checked against a shared fixture so both put a visitor in the

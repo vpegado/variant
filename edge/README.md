@@ -4,6 +4,7 @@ The three endpoints apps call, served from Cloudflare's network:
 
 - `POST /api/v1/resolve`
 - `POST /api/v1/events`
+- `POST /api/v1/journeys`
 - `GET /api/v1/variations`
 
 They take the same requests and give the same answers as the server, so the
@@ -60,6 +61,21 @@ statistics stay on the Variant server.
   variant when you move a running experiment to the edge, even if the weights
   have changed since. This happens in the background; a visitor who returns
   within the first moments gets the variant the hash gives them now.
+
+- **Journeys.** `/api/v1/journeys` batches are checked for shape at the
+  edge and delivered through their own outbox, with sequence numbers, like
+  events. The edge adds what only it knows, and sends nothing else about the
+  client:
+  - the country, from `cf-ipcountry`;
+  - for clients that send no session id, a session hash. It is computed from
+    the client's address and user agent with the server's salt for the day.
+    The salt is fetched once a day and kept in memory only. Neither the
+    address nor the user agent leaves the edge.
+
+  The service's sample rate is applied at the edge, so unsampled sessions
+  cost nothing downstream. The server checks the batch against the catalog
+  and the personal-data guard when it arrives. The edge's reply therefore
+  never lists rejected or dropped values; the dashboard counts them.
 
 ### Limits
 

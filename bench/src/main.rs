@@ -13,9 +13,13 @@
 //!
 //! `variant-bench dashboard` measures the dashboard as data grows: page and
 //! refresh time, the app API next to a refreshing dashboard, and size.
+//!
+//! `variant-bench journeys` measures user journeys as they grow: the
+//! overview, funnel and paths pages, the daily rollup, ingest, and size.
 
 mod dashboard;
 mod generate;
+mod journeys;
 mod load;
 mod rng;
 mod run;
@@ -39,6 +43,8 @@ enum Command {
     Run(run::Args),
     /// The dashboard as data grows: page and refresh time, the app API next to it, size.
     Dashboard(dashboard::Args),
+    /// User journeys as they grow: overview, funnel and paths pages, rollups, ingest, size.
+    Journeys(journeys::Args),
 }
 
 #[tokio::main]
@@ -48,5 +54,6 @@ async fn main() -> anyhow::Result<()> {
         Command::Load(args) => load::run(args).await,
         Command::Run(args) => run::run(args).await,
         Command::Dashboard(args) => dashboard::run(args).await,
+        Command::Journeys(args) => journeys::run(args).await,
     }
 }

@@ -264,14 +264,14 @@ async fn view(dash: Dashboard, path: String, stop: Arc<AtomicBool>) -> anyhow::R
 
 /// A signed-in dashboard session.
 #[derive(Clone)]
-struct Dashboard {
+pub(crate) struct Dashboard {
     client: reqwest::Client,
     base: String,
     cookie: String,
 }
 
 impl Dashboard {
-    async fn sign_in(base: &str, manifest: &Value) -> anyhow::Result<Self> {
+    pub(crate) async fn sign_in(base: &str, manifest: &Value) -> anyhow::Result<Self> {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(1800))
@@ -309,7 +309,7 @@ impl Dashboard {
     }
 
     /// GET a dashboard path; how long until the whole response arrived, in ms.
-    async fn get(&self, path: &str) -> anyhow::Result<f64> {
+    pub(crate) async fn get(&self, path: &str) -> anyhow::Result<f64> {
         let t = Instant::now();
         let res = self
             .client
@@ -342,7 +342,7 @@ fn form_encode(s: &str) -> String {
 }
 
 /// Bytes per table and index, largest first.
-async fn object_sizes(db: &Path) -> anyhow::Result<Vec<(String, u64)>> {
+pub(crate) async fn object_sizes(db: &Path) -> anyhow::Result<Vec<(String, u64)>> {
     let mut conn = SqliteConnectOptions::new()
         .filename(db)
         .read_only(true)
@@ -437,7 +437,7 @@ fn report(a: &Args, machine: &Value, sizes: &[SizeResult]) -> String {
     out
 }
 
-fn timing(ms: &[f64]) -> String {
+pub(crate) fn timing(ms: &[f64]) -> String {
     if ms.is_empty() {
         return "–".into();
     }
@@ -458,7 +458,7 @@ fn refreshes(ms: &[f64]) -> String {
     format!("{}, {} in all", ms.len(), duration(total))
 }
 
-fn duration(ms: f64) -> String {
+pub(crate) fn duration(ms: f64) -> String {
     if ms >= 10_000.0 {
         format!("{:.0} s", ms / 1000.0)
     } else if ms >= 1000.0 {
@@ -470,7 +470,7 @@ fn duration(ms: f64) -> String {
     }
 }
 
-fn megabytes(bytes: u64) -> String {
+pub(crate) fn megabytes(bytes: u64) -> String {
     if bytes >= 1_000_000_000 {
         format!("{:.2} GB", bytes as f64 / 1e9)
     } else {

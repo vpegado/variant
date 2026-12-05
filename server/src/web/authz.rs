@@ -59,7 +59,12 @@ fn need(method: &Method, path: &str) -> Option<Need> {
 
         ("GET", "/services/{id}") => Team(View),
         ("POST", "/services/{id}/variations") => Team(Edit),
-        ("GET", "/services/{id}/journeys" | "/services/{id}/funnels/{funnel_id}") => Team(View),
+        (
+            "GET",
+            "/services/{id}/journeys"
+            | "/services/{id}/journeys/paths"
+            | "/services/{id}/funnels/{funnel_id}",
+        ) => Team(View),
         ("POST", "/services/{id}/funnels")
         | ("POST" | "DELETE", "/services/{id}/funnels/{funnel_id}") => Team(Edit),
         ("POST", "/services/{id}/journeys/settings") => Team(Maintain),

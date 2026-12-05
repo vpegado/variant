@@ -38,7 +38,8 @@ After changing fields or variants, update the app's generated types with generat
 Read results with get_results and report its verdict; don't declare a winner the verdict does not support. \
 Apps can also send anonymous user journeys (navigation, interactions, outcomes) for funnels: declare what they send with declare_journey_events, \
 using route templates and enum, boolean or bucketed number properties, never anything that identifies a person. \
-Define funnels with upsert_funnel and read them with get_funnel_results (split by variation:<key> to compare an experiment's variants) or get_journey_overview; \
+Define funnels with upsert_funnel and read them with get_funnel_results (split by variation:<key> to compare an experiment's variants), get_journey_overview, \
+or get_journey_paths (the most common steps after or before one step); \
 counts below the service's minimum group size come back null: say they are hidden, never estimate them.";
 
 pub fn router() -> Router<AppState> {
@@ -300,24 +301,24 @@ async fn call_tool(m: &Manager<'_>, name: &str, args: &Value) -> Result<ToolOutp
                 args.get("days").and_then(Value::as_i64),
             )
             .await?),
-        "set_journey_settings" => {
-            let attributes = match args.get("contextAttributes") {
-                None | Some(Value::Null) => None,
-                Some(v) => Some(serde_json::from_value::<Vec<String>>(v.clone()).map_err(
-                    |_| {
-                        ManageError::Invalid(
-                            "contextAttributes is a list of context parameter keys".into(),
-                        )
-                    },
-                )?),
-            };
-            J(m.set_journey_settings(
+        "get_journey_paths" => J(m
+            .journey_paths(
                 &str_arg(args, "service")?,
-                args.get("minGroupSize").and_then(Value::as_i64),
-                args.get("utmTermAndContent").and_then(Value::as_bool),
-                attributes,
+                &str_arg(args, "from")?,
+                opt_str(args, "direction"),
+                args.get("depth")
+                    .and_then(Value::as_u64)
+                    .map(|d| d as usize),
+                args.get("days").and_then(Value::as_i64),
             )
-            .await?)
+            .await?),
+        "set_journey_settings" => {
+            let service = str_arg(args, "service")?;
+            let mut rest = args.as_object().cloned().unwrap_or_default();
+            rest.remove("service");
+            let change = serde_json::from_value(Value::Object(rest))
+                .map_err(|e| ManageError::Invalid(format!("invalid arguments: {e}")))?;
+            J(m.set_journey_settings(&service, change).await?)
         }
         "generate_types" => ToolOutput::Text(m.generate_types(&str_arg(args, "service")?).await?),
         "list_activity" => J(m
@@ -606,15 +607,30 @@ fn tools() -> Vec<Value> {
             "annotations": read_only(),
         }),
         json!({
+            "name": "get_journey_paths",
+            "title": "Get journey paths",
+            "description": "From a step, the most common 1–3 steps sessions took next (or before), each session counted once from the first time it reached the step. \
+        Repeats of the same step count once; (exit) and (entry) mark where sessions ended or began. Paths below the minimum group size are merged into other.",
+            "inputSchema": { "type": "object", "required": ["service", "from"], "properties": {
+                "service": service_prop(),
+                "from": { "type": "string", "description": "The step, as a funnel line: /checkout, interaction buy_click, outcome purchase error, with optional key=value filters." },
+                "direction": { "enum": ["next", "previous"], "description": "Default next." },
+                "depth": { "type": "integer", "minimum": 1, "maximum": 3, "description": "Default 3." },
+                "days": { "type": "integer", "minimum": 1, "maximum": 90, "description": "Default 30." } } },
+            "annotations": read_only(),
+        }),
+        json!({
             "name": "set_journey_settings",
             "title": "Set journey settings",
-            "description": "Change a service's journey settings: the minimum group size below which counts are hidden, whether utm_term and utm_content are kept (they often carry search terms), \
+            "description": "Change a service's journey settings: the minimum group size below which counts are hidden, how long raw journeys are kept, the share of sessions recorded, whether utm_term and utm_content are kept (they often carry search terms), \
         and which context parameters are kept on sessions for breakdowns (only ones that can't identify anyone, like plan or tier). Arguments left out keep their value. Needs the maintainer role.",
             "inputSchema": { "type": "object", "required": ["service"], "properties": {
                 "service": service_prop(),
                 "minGroupSize": { "type": "integer", "minimum": 5, "maximum": 1000, "description": "Default 10." },
                 "utmTermAndContent": { "type": "boolean" },
-                "contextAttributes": { "type": "array", "items": { "type": "string" }, "description": "All context parameter keys to keep (replaces the list)." } } },
+                "retentionDays": { "type": "integer", "minimum": 1, "maximum": 400, "description": "Days raw sessions and events are kept (default 30); daily overview totals are kept for good." },
+                "sampleRate": { "type": "number", "minimum": 0.01, "maximum": 1, "description": "Share of sessions recorded (default 1)." },
+                "contextAttributes": { "type": "array", "items": { "type": "string" }, "description": "All context parameter keys to keep (replaces the list)." } }, "additionalProperties": false },
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
         }),
         json!({

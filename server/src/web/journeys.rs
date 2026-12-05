@@ -18,10 +18,12 @@ use super::{OrNotFound, WebResult};
 use crate::AppState;
 use crate::access::Level;
 use crate::db::{self, Db, Service};
-use crate::funnels::{self, Breakdown, Funnel, FunnelResult, FunnelSpec, Group, Overview, Window};
-use crate::journeys::{self, JourneySettings, Kind};
+use crate::funnels::{self, Breakdown, Funnel, FunnelResult, FunnelSpec, Group, Window};
+use crate::journeys::{self, Kind};
+use crate::paths;
+use crate::rollups::{self, Overview};
 
-const DAY_CHOICES: [i64; 4] = [7, 14, 30, 90];
+const DAY_CHOICES: [i64; 5] = [7, 14, 30, 90, 365];
 
 #[derive(Deserialize, Default)]
 pub struct ViewQuery {
@@ -59,6 +61,15 @@ fn duration(ms: Option<i64>) -> String {
     }
 }
 
+fn format_percent(rate: f64) -> String {
+    let p = rate * 100.0;
+    if (p - p.round()).abs() < 1e-9 {
+        format!("{p:.0}")
+    } else {
+        format!("{p}")
+    }
+}
+
 fn days_select(days: i64) -> Markup {
     html! {
         label {
@@ -91,8 +102,11 @@ pub async fn page(
 ) -> WebResult<Markup> {
     let service = db::get_service(&s.db, id).await?.or_404()?;
     let settings = journeys::load_settings(&s.db, id).await?;
-    let window = q.window();
-    let overview = funnels::overview(&s.db, id, settings, window).await?;
+    let window = Window::last_days_up_to(
+        q.days.unwrap_or(funnels::DEFAULT_DAYS),
+        funnels::MAX_OVERVIEW_DAYS,
+    );
+    let overview = rollups::overview(&s.db, id, settings, window).await?;
     let mut crumbs = crumbs(&s.db, &service).await?;
     crumbs.pop();
     crumbs.push(Crumb::here("Journeys"));
@@ -107,6 +121,13 @@ pub async fn page(
                 p.muted {
                     "What people do in " (service.name) ", in aggregate. Sessions have no identity; counts from fewer than "
                     (settings.min_group) " sessions are hidden."
+                    @if settings.sample_rate < 1.0 {
+                        " Only " (format_percent(settings.sample_rate)) " % of sessions are recorded: counts are of that sample."
+                    }
+                }
+                p.muted.small {
+                    "Single sessions are kept " (settings.retention_days) " days, so funnels and paths cover at most that; "
+                    "the overview's daily totals are kept for good."
                 }
             }
             form.inline-filters method="get" {
@@ -116,6 +137,7 @@ pub async fn page(
             }
             (overview_section(&overview))
             (funnels_section(&s.db, &service, here, by, None).await?)
+            (paths_form(&service, None, None))
             div.grid2 {
                 (catalog_section(&s.db, &service).await?)
                 (settings_section(&s.db, &service, here, None, false).await?)
@@ -207,7 +229,7 @@ fn overview_section(o: &Overview) -> Markup {
     }
 }
 
-fn ranked_table(rows: &[funnels::Ranked]) -> Markup {
+fn ranked_table(rows: &[rollups::Ranked]) -> Markup {
     html! {
         @if rows.is_empty() {
             (ui::empty("None with enough sessions."))
@@ -769,6 +791,16 @@ async fn settings_section(
                         input type="number" name="min_group" min=(journeys::LOWEST_MIN_GROUP) max="1000" value=(settings.min_group) style="width: 7rem";
                         span.small { "Counts drawn from fewer sessions are hidden everywhere, here and in the APIs." }
                     }
+                    label {
+                        "Keep raw journeys for (days)"
+                        input type="number" name="retention_days" min="1" max=(journeys::MAX_RETENTION_DAYS) value=(settings.retention_days) style="width: 7rem";
+                        span.small { "Older sessions and events are deleted once their day is rolled up. Funnels and paths cover these days; the overview's daily totals are kept for good." }
+                    }
+                    label {
+                        "Record this share of sessions (%)"
+                        input type="number" name="sample_percent" min="1" max="100" step="any" value=(format_percent(settings.sample_rate)) style="width: 7rem";
+                        span.small { "Below 100 %, whole sessions are left out at random, the same way for every page load of a visit. Counts are then of the sample." }
+                    }
                     label.inline {
                         input type="checkbox" name="utm_extended" value="1" checked[settings.utm_extended];
                         "Keep " code { "utm_term" } " and " code { "utm_content" }
@@ -800,36 +832,202 @@ pub async fn save_settings(
 ) -> WebResult<Markup> {
     let service = db::get_service(&s.db, id).await?.or_404()?;
     // Repeated `attributes` fields: parse the form by hand.
-    let mut min_group = None;
-    let mut utm_extended = false;
+    let mut settings = journeys::load_settings(&s.db, id).await?;
+    settings.utm_extended = false;
     let mut attributes = Vec::new();
+    let mut unreadable = false;
     for (k, v) in form_urlencoded::parse(&body) {
+        let v = v.trim();
         match &*k {
-            "min_group" => min_group = v.trim().parse::<i64>().ok(),
-            "utm_extended" => utm_extended = true,
-            "attributes" => attributes.push(v.into_owned()),
+            "min_group" => match v.parse() {
+                Ok(n) => settings.min_group = n,
+                Err(_) => unreadable = true,
+            },
+            "retention_days" => match v.parse() {
+                Ok(n) => settings.retention_days = n,
+                Err(_) => unreadable = true,
+            },
+            "sample_percent" => match v.parse::<f64>() {
+                Ok(p) => settings.sample_rate = p / 100.0,
+                Err(_) => unreadable = true,
+            },
+            "utm_extended" => settings.utm_extended = true,
+            "attributes" => attributes.push(v.to_owned()),
             _ => {}
         }
     }
-    let Some(min_group) = min_group.filter(|k| (journeys::LOWEST_MIN_GROUP..=1000).contains(k))
-    else {
-        let msg = format!(
-            "The minimum group size is {}–1000 sessions.",
-            journeys::LOWEST_MIN_GROUP
-        );
-        return settings_section(&s.db, &service, here, Some(&msg), false).await;
+    let error = if unreadable {
+        Err("Settings are whole numbers (the sample rate a percentage).".to_owned())
+    } else {
+        settings.check()
     };
+    if let Err(e) = error {
+        let mut msg = e;
+        if let Some(c) = msg.get_mut(..1) {
+            c.make_ascii_uppercase();
+        }
+        msg.push('.');
+        return settings_section(&s.db, &service, here, Some(&msg), false).await;
+    }
     let params = db::list_context_params(&s.db, id).await?;
     attributes.retain(|a| params.iter().any(|p| &p.key == a));
-    journeys::save_settings(
-        &s.db,
-        id,
-        JourneySettings {
-            min_group,
-            utm_extended,
-        },
-    )
-    .await?;
+    journeys::save_settings(&s.db, id, settings).await?;
     journeys::set_journey_attributes(&s.db, id, &attributes).await?;
     settings_section(&s.db, &service, here, None, true).await
+}
+
+// ---------------------------------------------------------------------------
+// Paths
+
+#[derive(Deserialize, Default)]
+pub struct PathsQuery {
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    direction: String,
+    #[serde(default)]
+    depth: Option<usize>,
+    #[serde(default)]
+    days: Option<i64>,
+}
+
+fn paths_form(service: &Service, q: Option<&PathsQuery>, error: Option<&str>) -> Markup {
+    let from = q.map(|q| q.from.as_str()).unwrap_or_default();
+    let previous = q.is_some_and(|q| q.direction == "previous");
+    let depth = q.and_then(|q| q.depth).unwrap_or(paths::MAX_DEPTH);
+    let days = q.and_then(|q| q.days).unwrap_or(funnels::DEFAULT_DAYS);
+    html! {
+        section.card #paths {
+            h2 { "Paths" }
+            p.muted.small {
+                "The most common steps people took after a step, or before it. Write the step like a funnel line: "
+                code { "/checkout" } ", " code { "interaction buy_click" } " or " code { "outcome purchase error" } "."
+            }
+            (ui::error_box(error))
+            form.inline-filters method="get" action={ "/dash/services/" (service.id) "/journeys/paths" } {
+                label { "From " input name="from" required value=(from) placeholder="/checkout" style="width: 16rem"; }
+                label {
+                    select name="direction" {
+                        option value="next" selected[!previous] { "next steps" }
+                        option value="previous" selected[previous] { "previous steps" }
+                    }
+                }
+                label {
+                    "Depth "
+                    select name="depth" {
+                        @for d in 1..=paths::MAX_DEPTH { option value=(d) selected[d == depth] { (d) } }
+                    }
+                }
+                (days_select(days))
+                button type="submit" { "Show paths" }
+            }
+        }
+    }
+}
+
+pub async fn paths_page(
+    State(s): State<AppState>,
+    Extension(CurrentUser(user)): Extension<CurrentUser>,
+    Path(id): Path<i64>,
+    Query(q): Query<PathsQuery>,
+) -> WebResult<Markup> {
+    let service = db::get_service(&s.db, id).await?.or_404()?;
+    let settings = journeys::load_settings(&s.db, id).await?;
+    let catalog = journeys::list_catalog(&s.db, id).await?;
+    let anchor = funnels::parse_one(&q.from, &catalog);
+    let direction = paths::Direction::parse(&q.direction);
+    let result = match (&anchor, &direction) {
+        (Ok(anchor), Ok(direction)) => Some(
+            paths::compute(
+                &s.db,
+                id,
+                anchor,
+                *direction,
+                q.depth.unwrap_or(paths::MAX_DEPTH),
+                settings,
+                Window::last_days(q.days.unwrap_or(funnels::DEFAULT_DAYS)),
+            )
+            .await?,
+        ),
+        _ => None,
+    };
+    let error = anchor.err().or(direction.err()).map(|mut e| {
+        if let Some(c) = e.get_mut(..1) {
+            c.make_ascii_uppercase();
+        }
+        e
+    });
+    let mut crumbs = crumbs(&s.db, &service).await?;
+    crumbs.push(Crumb::here("Paths"));
+    Ok(ui::page(
+        &format!("Paths · {}", service.name),
+        Some(&user.email),
+        &crumbs,
+        html! {
+            div.page-head { h1 { "Paths" } }
+            (paths_form(&service, Some(&q), error.as_deref()))
+            @if let Some(r) = &result { (paths_results(r)) }
+        },
+    ))
+}
+
+fn paths_results(r: &paths::PathsResult) -> Markup {
+    let k = r.min_group;
+    let next = r.direction == paths::Direction::Next;
+    let path_cell = |steps: &[String]| {
+        html! {
+            @for (i, step) in steps.iter().enumerate() {
+                @if i > 0 { " → " }
+                @if step == paths::EXIT || step == paths::ENTRY { span.muted { (step) } } @else { code { (step) } }
+            }
+        }
+    };
+    html! {
+        section.card {
+            h2 {
+                @if next { "After " } @else { "Before " }
+                code { (r.from) }
+            }
+            p.muted.small {
+                (count(r.sessions, k)) " sessions reached it in the last " (r.days) " days. Each counts once, from the first time; repeats of a step count as one."
+            }
+            @if r.sessions.is_some() {
+                div.grid2 {
+                    div {
+                        h3 { @if next { "Next step" } @else { "Step before" } }
+                        (path_table(&r.first_steps, None, k, &path_cell))
+                    }
+                    div {
+                        h3 { "Paths of " (r.depth) " steps" }
+                        (path_table(&r.paths, r.other, k, &path_cell))
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn path_table(
+    rows: &[paths::PathRow],
+    other: Option<i64>,
+    k: i64,
+    cell: &dyn Fn(&[String]) -> Markup,
+) -> Markup {
+    html! {
+        @if rows.is_empty() && other.is_none() {
+            (ui::empty("No path has enough sessions to show."))
+        } @else {
+            table.list {
+                thead { tr { th { "Path" } th.num { "Sessions" } th.num { "Share" } } }
+                tbody {
+                    @for row in rows {
+                        tr { td { (cell(&row.steps)) } td.num { (ui::fmt_int(row.sessions)) } td.num { (ui::fmt_pct(Some(row.share), 1)) } }
+                    }
+                    @if let Some(n) = other {
+                        tr { td.muted { "Other (paths under " (k) " sessions each)" } td.num { (ui::fmt_int(n)) } td {} }
+                    }
+                }
+            }
+        }
+    }
 }

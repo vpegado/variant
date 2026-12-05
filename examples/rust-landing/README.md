@@ -14,6 +14,12 @@ dashboard uses) and the [Rust client](../../clients/rust).
   is the experiment's primary goal. The email itself is not stored.
 - **Fallback:** if Variant is unreachable, visitors get the control payload
   compiled into the page.
+- **Journeys:** each visit records the page view with the hero it saw, the code
+  samples opened (`code_tab`, `lang` = `rust` or `ts`) and the signup outcome
+  (`success`, or `error` with the code `invalid_email`). They are keyed by a
+  per-visit session cookie, sent to Variant only as an HMAC, never the
+  year-long unit id. `setup` declares the catalog and a *Signup* funnel; split
+  it by `landing-hero` on the service's Journeys page.
 
 ## Run it
 
@@ -40,6 +46,8 @@ same operations an agent gets over MCP. It does these things:
   and an API key for the page;
 - declares the `device` context parameter;
 - brings `landing-hero` to the definition in `src/bin/setup.rs`;
+- declares the journey catalog and the *Signup* funnel (the token's user needs
+  the maintainer role);
 - writes `VARIANT_URL` and `VARIANT_API_KEY` to `.env`.
 
 It is safe to run again: an unchanged definition is reported as unchanged, and

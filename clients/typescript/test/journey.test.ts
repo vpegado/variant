@@ -142,6 +142,19 @@ test("rejections and dropped fields are reported", async () => {
   assert.match(errors[1]!.message, /context: dropped context.utm.source/);
 });
 
+test("a session outside the service's sample stops sending", async () => {
+  const f = fakeFetch(() => ({ body: { accepted: 1, rejected: [], dropped: [], sampled: false } }));
+  const { c, errors } = client(f.fn);
+  const journey = c.journey({ sessionKey: "s" });
+  journey.navigate("/");
+  await c.flush();
+  journey.interact("buy_click");
+  journey.outcome("purchase", "success");
+  await c.flush();
+  assert.equal(f.calls.length, 1);
+  assert.deepEqual(errors, []);
+});
+
 test("paths are reduced to templates", () => {
   assert.equal(normalizeRoute("/products/42?ref=mail#top"), "/products/:id");
   assert.equal(normalizeRoute("/users/anna%40example.com/orders"), "/users/:id/orders");

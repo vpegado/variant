@@ -33,6 +33,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/edge/services/{id}/config", get(config))
         .route("/api/v1/edge/services/{id}/assignments", get(assignments))
         .route("/api/v1/edge/services/{id}/ingest", post(ingest))
+        .route("/api/v1/edge/journeys/salt", get(journey_salt))
+        .route("/api/v1/edge/services/{id}/journeys", post(ingest_journeys))
 }
 
 pub struct EdgeError(StatusCode, String);
@@ -172,10 +174,12 @@ async fn config(
         .iter()
         .map(|p| json!({ "key": p.key, "kind": p.kind }))
         .collect();
+    let journeys = crate::journeys::load_settings(&state.db, id).await?;
     Ok(Json(json!({
         "serviceId": id,
         "variations": variations,
         "contextParams": context_params,
+        "journeys": { "sampleRate": journeys.sample_rate },
     })))
 }
 
@@ -292,5 +296,96 @@ async fn ingest(
         "ackedSeq": out.acked_seq,
         "inserted": out.inserted,
         "skipped": out.skipped,
+    })))
+}
+
+// ---------------------------------------------------------------------------
+// User journeys
+//
+// The edge derives sessions itself, from the client's address and user agent
+// with the day's salt, so neither leaves it; it delivers each batch with the
+// hash. The server checks and records batches as it does its own requests.
+
+#[derive(Deserialize)]
+struct SaltQuery {
+    day: i64,
+}
+
+/// Today's salt. The edge keeps it in memory only, for that day.
+async fn journey_salt(
+    State(state): State<AppState>,
+    _: EdgeAuth,
+    Query(q): Query<SaltQuery>,
+) -> Result<Json<Value>, EdgeError> {
+    match crate::journeys::salt_for_edge(&state, q.day).await? {
+        Some(salt) => Ok(Json(json!({ "day": q.day, "salt": salt }))),
+        None => Err(EdgeError(
+            StatusCode::NOT_FOUND,
+            "only today's salt is served (UTC)".into(),
+        )),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JourneyIngest {
+    source: String,
+    records: Vec<JourneyRecord>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JourneyRecord {
+    seq: i64,
+    at: i64,
+    /// The client's request body, as it sent it.
+    request: Value,
+    /// The session hash, when the client sent no session id.
+    derived: Option<String>,
+    country: Option<String>,
+}
+
+async fn ingest_journeys(
+    State(state): State<AppState>,
+    _: EdgeAuth,
+    Path(id): Path<i64>,
+    Json(req): Json<JourneyIngest>,
+) -> Result<Json<Value>, EdgeError> {
+    let id = existing_service(&state, id).await?;
+    let source = req.source.trim();
+    if source.is_empty() || source.len() > 100 {
+        return Err(bad_request("source is required (max 100 characters)"));
+    }
+    if req.records.len() > MAX_RECORDS {
+        return Err(bad_request(format!(
+            "at most {MAX_RECORDS} records per request"
+        )));
+    }
+    let last = db::edge_last_seq(&state.db, id, source).await?;
+    let (mut acked, mut recorded, mut skipped, mut refused) = (last, 0, 0, 0);
+    for r in req.records {
+        acked = acked.max(r.seq);
+        if r.seq <= last {
+            skipped += 1;
+            continue;
+        }
+        // Retried batches are also recorded once by (page, seq).
+        match crate::journeys::ingest_from_edge(&state, id, r.request, r.derived, r.country, r.at)
+            .await
+        {
+            Ok(_) => recorded += 1,
+            Err(e) if e.0 == StatusCode::BAD_REQUEST => {
+                tracing::debug!(error = %e.1, "journey batch from the edge refused");
+                refused += 1;
+            }
+            Err(e) => return Err(EdgeError(e.0, e.1)),
+        }
+    }
+    db::set_edge_last_seq(&state.db, id, source, acked).await?;
+    Ok(Json(json!({
+        "ackedSeq": acked,
+        "recorded": recorded,
+        "skipped": skipped,
+        "refused": refused,
     })))
 }

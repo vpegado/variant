@@ -911,6 +911,8 @@ pub enum Write {
     },
     /// One request to `POST /api/v1/journeys`.
     Journey(Box<crate::journeys::JourneyWrite>),
+    /// Journey rollups and retention, from the background task.
+    JourneyMaintenance(Box<crate::rollups::Maintenance>),
 }
 
 /// Rows per multi-row INSERT: 7 columns × 500 stays far below SQLite's
@@ -955,7 +957,7 @@ pub async fn insert_writes(conn: &mut sqlx::SqliteConnection, writes: &[&Write])
     let events: Vec<EventRow> = writes
         .iter()
         .filter_map(|w| match *w {
-            Write::Assign { .. } | Write::Journey(_) => None,
+            Write::Assign { .. } | Write::Journey(_) | Write::JourneyMaintenance(_) => None,
             Write::Impression {
                 variation_id,
                 variant_id,
@@ -1023,8 +1025,10 @@ pub async fn insert_writes(conn: &mut sqlx::SqliteConnection, writes: &[&Write])
         q.execute(&mut *conn).await?;
     }
     for w in writes {
-        if let Write::Journey(journey) = w {
-            crate::journeys::insert(conn, journey).await?;
+        match w {
+            Write::Journey(journey) => crate::journeys::insert(conn, journey).await?,
+            Write::JourneyMaintenance(m) => crate::rollups::apply(conn, m).await?,
+            _ => {}
         }
     }
     Ok(())
@@ -1582,6 +1586,33 @@ pub async fn ingest_edge(
     .await?;
     tx.commit().await?;
     Ok(out)
+}
+
+/// The last sequence number stored from an edge source.
+pub async fn edge_last_seq(db: &Db, service_id: i64, source: &str) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT last_seq FROM edge_sources WHERE service_id = ?1 AND source = ?2",
+    )
+    .bind(service_id)
+    .bind(source)
+    .fetch_optional(db)
+    .await?
+    .unwrap_or(0))
+}
+
+pub async fn set_edge_last_seq(db: &Db, service_id: i64, source: &str, seq: i64) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO edge_sources (service_id, source, last_seq, last_ingest_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (service_id, source) DO UPDATE SET
+           last_seq = MAX(last_seq, excluded.last_seq), last_ingest_at = excluded.last_ingest_at",
+    )
+    .bind(service_id)
+    .bind(source)
+    .bind(seq)
+    .bind(now_ms())
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
