@@ -915,17 +915,17 @@ pub async fn apply_writes(db: &Db, writes: &[Write]) -> Result<()> {
         return Ok(());
     }
     let mut tx = db.begin().await?;
-    insert_writes(&mut tx, writes).await?;
+    insert_writes(&mut tx, &writes.iter().collect::<Vec<_>>()).await?;
     tx.commit().await
 }
 
 /// Insert writes on a connection (or inside a transaction), with one
 /// multi-row INSERT per table per 500 rows.
-pub async fn insert_writes(conn: &mut sqlx::SqliteConnection, writes: &[Write]) -> Result<()> {
+pub async fn insert_writes(conn: &mut sqlx::SqliteConnection, writes: &[&Write]) -> Result<()> {
     let assigned_at = now_ms();
     let assignments: Vec<(i64, i64, &str)> = writes
         .iter()
-        .filter_map(|w| match w {
+        .filter_map(|w| match *w {
             Write::Assign {
                 variation_id,
                 variant_id,
@@ -946,7 +946,7 @@ pub async fn insert_writes(conn: &mut sqlx::SqliteConnection, writes: &[Write]) 
     );
     let events: Vec<EventRow> = writes
         .iter()
-        .filter_map(|w| match w {
+        .filter_map(|w| match *w {
             Write::Assign { .. } => None,
             Write::Impression {
                 variation_id,

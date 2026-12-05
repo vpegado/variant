@@ -8,8 +8,9 @@
 //! writes it in one transaction, so a busy server makes few large commits
 //! rather than many small ones, and its writers never contend with each other.
 //!
-//! Each job runs under a savepoint, so a job that fails (a row whose
-//! variation was deleted meanwhile) fails alone. A request that needs its
+//! A batch is written with one multi-row INSERT per table; if that fails, it
+//! is written again with a savepoint per job, so a job that fails (a row
+//! whose variation was deleted meanwhile) fails alone. A request that needs its
 //! rows stored waits for its batch to commit ([`DbWriter::write`]);
 //! impressions from resolve don't wait ([`DbWriter::write_later`]), and a
 //! crash can lose the few that are still queued.
@@ -126,33 +127,22 @@ async fn run(db: Db, mut queue: mpsc::Receiver<Job>) {
     }
 }
 
-/// Write a batch of jobs in one transaction, each under its own savepoint.
+/// Write a batch of jobs in one transaction. All rows go in together, with
+/// one multi-row INSERT per table per 500 rows; if that fails, the batch is
+/// written again with a savepoint per job, so only the failing job is lost.
 async fn commit(db: &Db, jobs: Vec<Job>) {
-    let result: sqlx::Result<Vec<Result<(), String>>> = async {
+    let rows: Vec<&Write> = jobs.iter().flat_map(|j| &j.rows).collect();
+    let together: sqlx::Result<()> = async {
         let mut tx = db.begin().await?;
-        let mut outcomes = Vec::with_capacity(jobs.len());
-        for job in &jobs {
-            if job.rows.is_empty() {
-                outcomes.push(Ok(()));
-                continue;
-            }
-            sqlx::query("SAVEPOINT job").execute(&mut *tx).await?;
-            match db::insert_writes(&mut tx, &job.rows).await {
-                Ok(()) => {
-                    sqlx::query("RELEASE job").execute(&mut *tx).await?;
-                    outcomes.push(Ok(()));
-                }
-                Err(e) => {
-                    sqlx::query("ROLLBACK TO job").execute(&mut *tx).await?;
-                    sqlx::query("RELEASE job").execute(&mut *tx).await?;
-                    outcomes.push(Err(e.to_string()));
-                }
-            }
-        }
-        tx.commit().await?;
-        Ok(outcomes)
+        db::insert_writes(&mut tx, &rows).await?;
+        tx.commit().await
     }
     .await;
+    drop(rows);
+    let result = match together {
+        Ok(()) => Ok(vec![Ok(()); jobs.len()]),
+        Err(_) => one_by_one(db, &jobs).await,
+    };
     let outcomes = match result {
         Ok(outcomes) => outcomes,
         Err(e) => {
@@ -172,4 +162,30 @@ async fn commit(db: &Db, jobs: Vec<Job>) {
             }
         }
     }
+}
+
+/// The batch again, each job under its own savepoint.
+async fn one_by_one(db: &Db, jobs: &[Job]) -> sqlx::Result<Vec<Result<(), String>>> {
+    let mut tx = db.begin().await?;
+    let mut outcomes = Vec::with_capacity(jobs.len());
+    for job in jobs {
+        if job.rows.is_empty() {
+            outcomes.push(Ok(()));
+            continue;
+        }
+        sqlx::query("SAVEPOINT job").execute(&mut *tx).await?;
+        match db::insert_writes(&mut tx, &job.rows.iter().collect::<Vec<_>>()).await {
+            Ok(()) => {
+                sqlx::query("RELEASE job").execute(&mut *tx).await?;
+                outcomes.push(Ok(()));
+            }
+            Err(e) => {
+                sqlx::query("ROLLBACK TO job").execute(&mut *tx).await?;
+                sqlx::query("RELEASE job").execute(&mut *tx).await?;
+                outcomes.push(Err(e.to_string()));
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(outcomes)
 }
