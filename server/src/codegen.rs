@@ -5,6 +5,7 @@
 
 use serde_json::Value;
 
+use crate::journeys::{EntrySpec, Kind, PropSpec};
 use crate::schema::{Field, FieldType};
 
 /// One variation as `GET /api/v1/variations` lists it.
@@ -14,7 +15,9 @@ pub struct TypeInput<'a> {
     pub variant_keys: Vec<&'a str>,
 }
 
-pub fn generate_types(variations: &[TypeInput<'_>]) -> String {
+/// The module for a service's variations and, when it declares any, its
+/// journey catalog (`Journeys`).
+pub fn generate_types(variations: &[TypeInput<'_>], journeys: &[EntrySpec]) -> String {
     let mut sorted: Vec<&TypeInput> = variations.iter().collect();
     // Code-unit order; variation keys are ASCII, so byte order is the same.
     sorted.sort_by(|a, b| a.key.cmp(b.key));
@@ -82,9 +85,88 @@ export interface Variations {{
 export const payloadSchemas: PayloadSchemas<Variations> = {{
 {}
 }};
-",
+{}",
         entries.join("\n"),
-        schemas.join("\n")
+        schemas.join("\n"),
+        journeys_type(journeys)
+    )
+}
+
+/// `export interface Journeys` for `new VariantClient<Variations, Journeys>`,
+/// or nothing when the catalog is empty.
+fn journeys_type(catalog: &[EntrySpec]) -> String {
+    if catalog.is_empty() {
+        return String::new();
+    }
+    let mut sorted: Vec<&EntrySpec> = catalog.iter().collect();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    let of = |kind: Kind| sorted.iter().copied().filter(move |e| e.kind == kind);
+
+    let routes: Vec<String> = of(Kind::Route).map(|e| js_string(&e.name)).collect();
+    let routes = if routes.is_empty() {
+        "never".to_owned()
+    } else {
+        routes.join(" | ")
+    };
+    let block = |lines: Vec<String>, indent: &str| {
+        if lines.is_empty() {
+            "{}".to_owned()
+        } else {
+            format!("{{\n{}\n{indent}}}", lines.join("\n"))
+        }
+    };
+    let props = |e: &EntrySpec, indent: &str| {
+        let lines = e
+            .properties
+            .iter()
+            .map(|(key, p)| {
+                let ty = match p {
+                    PropSpec::Enum { values } => values
+                        .iter()
+                        .map(|v| js_string(v))
+                        .collect::<Vec<_>>()
+                        .join(" | "),
+                    PropSpec::Boolean => "boolean".to_owned(),
+                    PropSpec::Number { .. } => "number".to_owned(),
+                };
+                format!("{indent}  {}?: {ty};", prop(key))
+            })
+            .collect();
+        block(lines, indent)
+    };
+    let interactions: Vec<String> = of(Kind::Interaction)
+        .map(|e| {
+            format!(
+                "{}    {}: {};",
+                comment(e.description.trim(), "    "),
+                js_string(&e.name),
+                props(e, "    ")
+            )
+        })
+        .collect();
+    let outcomes: Vec<String> = of(Kind::Outcome)
+        .map(|e| {
+            let codes = if e.codes.is_empty() {
+                "never".to_owned()
+            } else {
+                e.codes
+                    .iter()
+                    .map(|c| js_string(c))
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            };
+            format!(
+                "{}    {}: {{\n      code: {codes};\n      props: {};\n    }};",
+                comment(e.description.trim(), "    "),
+                js_string(&e.name),
+                props(e, "      ")
+            )
+        })
+        .collect();
+    format!(
+        "\nexport interface Journeys {{\n  routes: {routes};\n  interactions: {};\n  outcomes: {};\n}}\n",
+        block(interactions, "  "),
+        block(outcomes, "  ")
     )
 }
 
@@ -219,8 +301,22 @@ mod tests {
             })
             .collect();
         assert_eq!(
-            generate_types(&inputs),
+            generate_types(&inputs, &[]),
             include_str!("../../clients/typescript/test/fixtures/types.expected.ts.txt")
+        );
+    }
+
+    #[test]
+    fn journeys_match_the_typescript_generator() {
+        let catalog: Vec<EntrySpec> = serde_json::from_str(include_str!(
+            "../../clients/typescript/test/fixtures/journeys.input.json"
+        ))
+        .unwrap();
+        let out = generate_types(&[], &catalog);
+        let journeys = &out[out.find("\nexport interface Journeys").unwrap()..];
+        assert_eq!(
+            journeys,
+            include_str!("../../clients/typescript/test/fixtures/journeys.expected.ts.txt")
         );
     }
 

@@ -1,0 +1,24 @@
+
+export interface Journeys {
+  routes: "/" | "/checkout" | "/products/:id";
+  interactions: {
+    /** Clicked Add to cart */
+    "add_to_cart": {
+      position?: "hero" | "grid";
+      quantity?: number;
+    };
+    "open-filters": {};
+  };
+  outcomes: {
+    "checkout": {
+      code: "card_declined" | "out_of_stock";
+      props: {
+        giftWrap?: boolean;
+      };
+    };
+    "signup": {
+      code: never;
+      props: {};
+    };
+  };
+}

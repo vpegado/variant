@@ -1,20 +1,21 @@
 import "server-only";
 import { VariantClient, type Fallback } from "@variant/client";
-import { payloadSchemas, type Variations } from "./variant-types";
+import { payloadSchemas, type Journeys, type Variations } from "./variant-types";
 
-const globalForVariant = globalThis as unknown as { variant?: VariantClient<Variations> };
+const globalForVariant = globalThis as unknown as { variant?: VariantClient<Variations, Journeys> };
 
 /**
  * One client per server process. The API key stays on the server: pages
  * resolve variants during rendering and server actions report conversions.
  *
- * `Variations` and `payloadSchemas` are generated from the dashboard with
- * `npm run types`, so variation keys, variant keys and payload fields are
- * type-checked, and payloads that drift from the schema fall back safely.
+ * `Variations`, `payloadSchemas` and `Journeys` are generated from the
+ * dashboard with `npm run types`, so variation keys, variant keys, payload
+ * fields and journey events are type-checked, and payloads that drift from
+ * the schema fall back safely.
  */
 export const variant =
   globalForVariant.variant ??
-  new VariantClient<Variations>({
+  new VariantClient<Variations, Journeys>({
     baseUrl: process.env.VARIANT_URL ?? "http://localhost:8080",
     apiKey: process.env.VARIANT_API_KEY ?? "missing-api-key",
     timeoutMs: 800,

@@ -831,6 +831,258 @@
           }
         }
       }
+    },
+    "/api/v1/manage/services/{service}/journeys/catalog": {
+      "get": {
+        "operationId": "getJourneyCatalog",
+        "summary": "The service's journey catalog",
+        "description": "Scope: `read`.",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "description": "Service id, or its URL-encoded path (acme%2Fweb%2Fstorefront).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The catalog: declared entries, undeclared names apps sent, and refusals in the last 7 days by reason.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "operationId": "declareJourneyEntries",
+        "summary": "Declare routes, interactions and outcomes, or change declared ones",
+        "description": "Scope: `write`; role: maintainer. Journeys are anonymous: properties are enums, booleans or bucketed numbers, never free text.",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "description": "Service id, or its URL-encoded path (acme%2Fweb%2Fstorefront).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "entries"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "entries": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "kind",
+                        "name"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "route",
+                            "interaction",
+                            "outcome"
+                          ]
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "A route template (/products/:id), or an interaction or outcome name."
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "properties": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "required": [
+                                  "type",
+                                  "values"
+                                ],
+                                "properties": {
+                                  "type": {
+                                    "const": "enum"
+                                  },
+                                  "values": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "required": [
+                                  "type"
+                                ],
+                                "properties": {
+                                  "type": {
+                                    "const": "boolean"
+                                  }
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "required": [
+                                  "type",
+                                  "buckets"
+                                ],
+                                "properties": {
+                                  "type": {
+                                    "const": "number"
+                                  },
+                                  "buckets": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "number"
+                                    },
+                                    "description": "Increasing bounds; numbers are stored as their bucket."
+                                  }
+                                }
+                              }
+                            ]
+                          },
+                          "description": "Up to 8, for interactions and outcomes."
+                        },
+                        "codes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Error codes an outcome may carry."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The catalog: declared entries, undeclared names apps sent, and refusals in the last 7 days by reason.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/manage/services/{service}/journeys/catalog/{kind}": {
+      "delete": {
+        "operationId": "removeJourneyEntry",
+        "summary": "Remove a catalog entry (recorded events keep no name)",
+        "description": "Scope: `write`; role: maintainer.",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "description": "Service id, or its URL-encoded path (acme%2Fweb%2Fstorefront).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "route",
+                "interaction",
+                "outcome"
+              ]
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The catalog: declared entries, undeclared names apps sent, and refusals in the last 7 days by reason.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
     }
   },
   "components": {

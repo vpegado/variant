@@ -14,8 +14,10 @@
  */
 
 import { validatePayload, type AnyVariations, type PayloadField, type PayloadSchemas, type VariationMap, type VariationShape } from "./schema.ts";
+import { Journey, type AnyJourneys, type JourneyEntry, type JourneyOptions, type JourneyShape, type JourneyTransport } from "./journey.ts";
 
 export * from "./schema.ts";
+export * from "./journey.ts";
 
 export type AttributeValue = string | number | boolean | null | string[] | number[];
 
@@ -73,6 +75,12 @@ export interface ResolveOptions<K extends string = string> {
    * when resolving ahead of rendering and call `trackImpression` once shown.
    */
   trackImpressions?: boolean;
+  /**
+   * The journey to record exposures in, for units the resolve puts in an
+   * experiment. In browsers the page's journey (from `journey()`) is used
+   * when this is left out.
+   */
+  journey?: Journey<any>;
 }
 
 export interface Conversion {
@@ -134,7 +142,7 @@ export class VariantError extends Error {
   }
 }
 
-export class VariantClient<V extends VariationMap<V> = AnyVariations> {
+export class VariantClient<V extends VariationMap<V> = AnyVariations, J extends JourneyShape = AnyJourneys> {
   readonly #baseUrl: string;
   readonly #apiKey: string;
   readonly #timeoutMs: number;
@@ -147,6 +155,12 @@ export class VariantClient<V extends VariationMap<V> = AnyVariations> {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #inflight: Promise<void> | undefined;
   #removePageListeners: (() => void) | undefined;
+  /** In browsers: the page's journey, made by the first `journey()` call. */
+  #pageJourney: Journey<J> | undefined;
+  /** Journeys with events still to send. */
+  readonly #journeys = new Set<Journey<J>>();
+  /** Browsers: variants resolved with `trackImpressions: false`, exposed on `trackImpression`. */
+  readonly #deferredExposures = new Map<string, string>();
 
   constructor(options: VariantClientOptions<V>) {
     if (!options.baseUrl) throw new VariantError("baseUrl is required");
@@ -196,6 +210,7 @@ export class VariantClient<V extends VariationMap<V> = AnyVariations> {
         }
       }
       for (const w of warnings) this.#onError(new VariantError(`warning: ${w}`));
+      this.#expose(assignments, options);
       return { unitId: body.unitId, assignments: assignments as ResolveResult<V, K>["assignments"], warnings };
     } catch (e) {
       const error = toError(e);
@@ -213,22 +228,23 @@ export class VariantClient<V extends VariationMap<V> = AnyVariations> {
   getVariant<K extends keyof V & string>(
     variation: K,
     context: Context,
-    options: { fallback: Fallback<V[K]>; trackImpressions?: boolean },
+    options: { fallback: Fallback<V[K]>; trackImpressions?: boolean; journey?: Journey<any> },
   ): Promise<AssignmentOf<V[K]>>;
   /** Without a payload fallback, `payload` is `null` when nothing could be resolved. */
   getVariant<K extends keyof V & string>(
     variation: K,
     context: Context,
-    options?: { fallback?: V[K]["variant"]; trackImpressions?: boolean },
+    options?: { fallback?: V[K]["variant"]; trackImpressions?: boolean; journey?: Journey<any> },
   ): Promise<Assignment<V[K]["payload"] | null, V[K]["variant"]>>;
   async getVariant<K extends keyof V & string>(
     variation: K,
     context: Context,
-    options: { fallback?: V[K]["variant"] | Fallback<V[K]>; trackImpressions?: boolean } = {},
+    options: { fallback?: V[K]["variant"] | Fallback<V[K]>; trackImpressions?: boolean; journey?: Journey<any> } = {},
   ): Promise<Assignment<V[K]["payload"] | null, V[K]["variant"]>> {
     const result = await this.resolve(context, {
       variations: [variation],
       trackImpressions: options.trackImpressions,
+      journey: options.journey,
     });
     const assignment = result.assignments[variation];
     if (assignment) return assignment;
@@ -245,9 +261,41 @@ export class VariantClient<V extends VariationMap<V> = AnyVariations> {
     return body.variations;
   }
 
+  /** List the service's journey catalog (used by `variant-types`). Empty where journeys aren't served. */
+  async listJourneyCatalog(): Promise<JourneyEntry[]> {
+    try {
+      const body = await this.#request<{ entries: JourneyEntry[] }>("GET", "/api/v1/journeys/catalog", undefined, 10_000);
+      return body.entries ?? [];
+    } catch (e) {
+      if (e instanceof VariantError && e.status === 404) return [];
+      throw e;
+    }
+  }
+
+  /**
+   * Record a user journey: navigation, interactions and outcomes, for funnels.
+   *
+   * In browsers the first call makes the page's journey and later calls
+   * return it; variants this client resolves are added to it as exposures.
+   * On servers, make one per request with the app's own per-visit session id
+   * as `sessionKey`, and pass it to `resolve`/`getVariant` as `journey`.
+   */
+  journey(options: JourneyOptions = {}): Journey<J> {
+    const browser = typeof (globalThis as { document?: unknown }).document !== "undefined";
+    if (browser && !options.sessionKey && this.#pageJourney) return this.#pageJourney;
+    const journey: Journey<J> = new Journey<J>(this.#journeyTransport(() => journey), options);
+    if (browser && !options.sessionKey) this.#pageJourney = journey;
+    return journey;
+  }
+
   /** Record that a unit actually saw its variant (after `trackImpressions: false`). */
   trackImpression(unitId: string, variation: string, options: { timestamp?: number } = {}): void {
     this.#enqueue({ type: "impression", unitId, variation, timestamp: Math.round(options.timestamp ?? Date.now()) });
+    const variant = this.#deferredExposures.get(variation);
+    if (variant !== undefined && this.#pageJourney) {
+      this.#deferredExposures.delete(variation);
+      this.#pageJourney.expose(variation, variant);
+    }
   }
 
   /** Queue a conversion. Sent in batches; call `flush()` before a serverless function returns. */
@@ -259,8 +307,12 @@ export class VariantClient<V extends VariationMap<V> = AnyVariations> {
     this.#enqueue({ type: "conversion", ...conversion, timestamp: Math.round(conversion.timestamp ?? Date.now()) });
   }
 
-  /** Send all queued events now. Resolves once they are delivered (or dropped after an error). */
+  /** Send all queued events and journeys now. Resolves once they are delivered (or dropped after an error). */
   async flush(): Promise<void> {
+    await Promise.all([this.#flushEvents(), ...[...this.#journeys].map((j) => j.flush())]);
+  }
+
+  async #flushEvents(): Promise<void> {
     if (this.#timer !== undefined) {
       clearTimeout(this.#timer);
       this.#timer = undefined;
@@ -273,7 +325,41 @@ export class VariantClient<V extends VariationMap<V> = AnyVariations> {
       this.#inflight = undefined;
     });
     await this.#inflight;
-    if (this.#queue.length > 0) await this.flush();
+    if (this.#queue.length > 0) await this.#flushEvents();
+  }
+
+  #expose(assignments: Record<string, Assignment>, options: ResolveOptions<string>): void {
+    const journey = options.journey ?? this.#pageJourney;
+    if (!journey) return;
+    for (const [key, a] of Object.entries(assignments)) {
+      if (!a.inExperiment || a.variant === null) continue;
+      if (options.trackImpressions === false) {
+        // Exposed when the impression is: see trackImpression.
+        if (!options.journey) this.#deferredExposures.set(key, a.variant);
+      } else {
+        journey.expose(key, a.variant);
+      }
+    }
+  }
+
+  #journeyTransport(self: () => Journey<J>): JourneyTransport {
+    return {
+      apiKey: this.#apiKey,
+      flushIntervalMs: this.#flushIntervalMs,
+      maxBatchSize: this.#maxBatchSize,
+      onError: (e) => this.#onError(e),
+      pending: (waiting) => {
+        if (waiting) this.#journeys.add(self());
+        else this.#journeys.delete(self());
+      },
+      post: (body) => this.#request("POST", "/api/v1/journeys", body, 10_000),
+      beacon: (body) => {
+        const nav = (globalThis as { navigator?: Navigator }).navigator;
+        if (typeof nav?.sendBeacon !== "function") return false;
+        const url = `${this.#baseUrl}/api/v1/journeys?apiKey=${encodeURIComponent(this.#apiKey)}`;
+        return nav.sendBeacon(url, JSON.stringify(body));
+      },
+    };
   }
 
   /** Flush and stop background work. */
@@ -286,11 +372,11 @@ export class VariantClient<V extends VariationMap<V> = AnyVariations> {
     if (this.#queue.length >= MAX_QUEUE) this.#queue.shift();
     this.#queue.push(event);
     if (this.#queue.length >= this.#maxBatchSize || this.#flushIntervalMs === 0) {
-      void this.flush();
+      void this.#flushEvents();
     } else if (this.#timer === undefined) {
       this.#timer = setTimeout(() => {
         this.#timer = undefined;
-        void this.flush();
+        void this.#flushEvents();
       }, this.#flushIntervalMs);
       // Do not keep a Node.js process alive just for the flush timer.
       (this.#timer as { unref?: () => void }).unref?.();
@@ -362,6 +448,7 @@ export class VariantClient<V extends VariationMap<V> = AnyVariations> {
   }
 
   #beacon(): void {
+    this.#pageJourney?.beacon();
     const nav = (globalThis as { navigator?: Navigator }).navigator;
     if (this.#queue.length === 0 || typeof nav?.sendBeacon !== "function") return;
     const events = this.#queue.splice(0, 500);

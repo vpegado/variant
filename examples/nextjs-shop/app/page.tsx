@@ -1,5 +1,7 @@
+import { after } from "next/server";
 import { variant, FALLBACK } from "@/lib/variant";
 import { currentVisitor } from "@/lib/visitor";
+import { currentJourney } from "@/lib/journey";
 import { PRODUCTS } from "@/lib/products";
 import { BuyButton, SignupForm } from "./forms";
 import { newVisitor } from "./actions";
@@ -9,12 +11,17 @@ const VARIATIONS = ["hero-headline", "cta-color"] as const;
 export default async function Home({ searchParams }: { searchParams: Promise<{ device?: string }> }) {
   const { device: deviceParam } = await searchParams;
   const visitor = await currentVisitor(deviceParam);
+  const journey = await currentJourney();
+  journey.navigate("/");
 
-  // One round trip resolves every experiment on the page and records the impressions.
+  // One round trip resolves every experiment on the page and records the
+  // impressions; passing the journey adds the variants it got as exposures.
   const result = await variant.resolve(
     { unitId: visitor.unitId, attributes: { device: visitor.device, country: visitor.country } },
-    { variations: [...VARIATIONS] },
+    { variations: [...VARIATIONS], journey },
   );
+  // Send the journey once the page has gone out.
+  after(() => variant.flush());
   // Fully typed from lib/variant-types.ts: no casts, and every field is present.
   const hero = result.assignments["hero-headline"]?.payload ?? FALLBACK["hero-headline"].payload;
   const cta = result.assignments["cta-color"]?.payload ?? FALLBACK["cta-color"].payload;

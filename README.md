@@ -3,7 +3,8 @@
 A self-hosted A/B testing service. Apps send a context, Variant decides which
 variant to show and records the impression. Apps then report conversions, and
 the dashboard shows impressions, conversions, conversion rates and significance
-per variant.
+per variant. Apps can also send anonymous [user journeys](#user-journeys)
+(navigation, interactions, success and error outcomes) for funnels.
 
 ```
 Organization ─┬─ Team ─┬─ Service ─┬─ API keys
@@ -69,6 +70,7 @@ any SQLite file (`sqlite3 variant.db ".backup backup.db"`).
 | `VARIANT_CF_ACCESS_TEAM` / `VARIANT_CF_ACCESS_AUD` | – | Sign dashboard users in with [Cloudflare Access](#signing-in-with-cloudflare-access): team name and the application's AUD tag |
 | `VARIANT_CF_ACCESS_CREATE_USERS` | `false`         | Create a dashboard user the first time someone Access lets in arrives |
 | `VARIANT_PASSWORD_LOGIN` | `true`                  | Allow email and password sign-in; `false` leaves only Cloudflare Access |
+| `VARIANT_TRUSTED_PROXY`  | `none`                  | Where the client's address comes from, for [journey sessions](#sessions-without-browser-storage): `none` (the TCP peer), `cloudflare` (`CF-Connecting-IP`, plus the country from `CF-IPCountry`) or `forwarded` (`X-Forwarded-For`). Set it to what is in front of the server; the address is hashed and never stored |
 | `RUST_LOG`               | `info`                  | Log filter |
 
 CLI: `variant serve` (default), `variant create-user --email … --password …
@@ -189,6 +191,78 @@ one, it is `T | null`. At runtime the client checks each payload against
 types were generated), the client reports it through `onError` and serves the
 fallback instead of a payload of the wrong shape.
 
+## User journeys
+
+Besides experiments, apps can record **user journeys**: the screens people
+reach, what they do there, and whether tasks succeed or fail. They answer
+questions like "where do mobile visitors from the newsletter drop out of
+checkout?" and "does the new headline change how many people reach the cart?"
+
+The data is only useful in aggregate, so journeys are built to carry nothing
+about a person:
+
+| Event | Example | Carries |
+|-------|---------|---------|
+| `navigation` | `/products/:id` | a route **template**, never a URL or query string |
+| `interaction` | `add_to_cart` | declared properties only (`position: "hero"`) |
+| `outcome` | `checkout` → `error` | `success`, `error` or `abandoned`, and a declared error **code**, never a message |
+| `exposure` | `hero-headline` → `treatment` | the variant the session saw; added by the client |
+
+Each session also has a **context**: device class, OS and browser family (no
+versions), viewport bucket, language, country (behind Cloudflare), UTM source,
+medium and campaign, the referring site's domain, and app version.
+
+### What is never collected
+
+- **No identifiers.** Journey rows have no unit id, user id, IP address, user
+  agent or cookie, and nothing links two sessions.
+- **No browser storage.** The client never reads or writes cookies,
+  `localStorage`, `sessionStorage` or IndexedDB for journeys.
+- **An allow-list, not a block-list.** Each service has a **catalog** of the
+  routes, interactions, outcomes, properties and error codes its apps may send
+  (declare them with the `declare_journey_events` MCP tool or the management
+  API). Properties are enums, booleans or numbers stored as buckets (`1..5`),
+  never free text. A name that isn't declared is kept without properties and
+  listed as undeclared; undeclared properties and codes are dropped.
+- **A guard on every free string.** Routes, names, UTM values and referrers
+  that look like an email address, phone or card number, IP address, UUID,
+  token or URL with a query string are refused. Refusals are counted per
+  reason (`get_journey_catalog` shows the last 7 days), so a leaking
+  integration shows up.
+- **Paths become templates.** A concrete path that matches a declared
+  template (`/products/ember` → `/products/:id`) is stored as the template;
+  the client also turns id-like segments into `:id` before sending.
+
+Whether a deployment needs consent remains the operator's decision, but
+journeys add no browser storage that would require it.
+
+### Sessions without browser storage
+
+A batch finds its session in one of three ways:
+
+1. **The app sends a session key** (server-rendered apps): an HMAC of the
+   app's own per-visit session id, keyed with the API key. Variant never sees
+   the id itself.
+2. **The client sends an in-memory id** (`session: "page"`): random, kept in
+   the page's memory, gone with the tab.
+3. **The server derives it** (the default in browsers):
+   `sha256(daily salt, service, IP address, user agent)`. Only the hash is kept;
+   the salt is random, changes every UTC day, and the old one is deleted, so the
+   hash can't be reversed or linked across days.
+
+A session ends after 30 minutes without events, or 4 hours after it started,
+and holds at most 1,000 events. Server-derived sessions also split at the daily
+salt change, and two people behind the same address with the same browser
+version can be counted as one session, an accepted error in aggregate.
+
+**UTM tags** are sent only by the page load whose URL has them. Later page
+loads of the visit carry none, but they join the same session, so their events
+count toward the campaign. A page load with *different* UTM values starts a new
+session, so each session belongs to one campaign.
+
+Funnels and flows in the dashboard are planned (#9); for now the data is in the
+`journey_*` tables.
+
 ## HTTP API
 
 Authenticate with a service API key: `Authorization: Bearer vk_…` (or
@@ -253,6 +327,42 @@ one conversion is *recorded* once for each variation the unit is in.
 Lists the service's variations with their status, `payloadSchema` and variants
 (payloads with defaults applied). `variant-types` reads this endpoint.
 
+### `POST /api/v1/journeys`
+
+```json
+{
+  "page": "p_3f9c1e7a5b2d4c6e8f0a1b2c3d4e5f60",
+  "context": {
+    "device": "mobile", "os": "iOS", "browser": "Safari", "viewport": "<480", "language": "sv",
+    "utm": { "source": "newsletter", "medium": "email", "campaign": "dec-sale" },
+    "referrer": "google.com", "appVersion": "2026.12.1"
+  },
+  "events": [
+    { "type": "navigation", "seq": 0, "t": 1764950400000, "route": "/products/:id" },
+    { "type": "exposure", "seq": 1, "variation": "hero-headline", "variant": "treatment" },
+    { "type": "interaction", "seq": 2, "name": "add_to_cart", "props": { "position": "hero" } },
+    { "type": "outcome", "seq": 3, "name": "checkout", "status": "error", "code": "card_declined" }
+  ]
+}
+```
+
+- `page` is random per page load (or per journey object on a server), and
+  `seq` numbers its events, so a retried batch is recorded once.
+- `session.id` is optional: `k_…` (an app's keyed session hash) or `s_…`
+  (an in-memory id). Without it the server derives the session; see
+  [Sessions without browser storage](#sessions-without-browser-storage).
+- `context` goes with a page load's first batch. `t` (ms since epoch, within
+  the last day) is optional. Up to 500 events per request.
+
+The response is `{ "accepted": n, "rejected": [{ "index": i, "error": "…" }],
+"dropped": [{ "index": i, "fields": ["props.colour"] }] }`; an index of `null`
+in `dropped` is the context.
+
+### `GET /api/v1/journeys/catalog`
+
+The service's declared routes, interactions and outcomes. `variant-types`
+reads it to type journey events.
+
 ## TypeScript client
 
 ```ts
@@ -278,6 +388,33 @@ await variant.flush(); // in serverless handlers, before returning
 - Events are batched (every 1 s or 50 events), retried once on network
   errors, and sent with `sendBeacon` when a browser tab is hidden or closed.
 - `browserUnitId()` returns a stable anonymous id stored in `localStorage`.
+
+### Journeys
+
+```ts
+// In the browser: one journey per page; nothing is stored, and variants the
+// client resolves are added to it as exposures.
+const journey = variant.journey();
+journey.autoNavigate({ routes: ["/", "/products/:id", "/checkout"] }); // single-page apps
+journey.interact("add_to_cart", { position: "hero" });
+journey.outcome("checkout", "error", { code: "card_declined" });
+
+// On a server: one per request, keyed by your own per-visit session id
+// (sent only as an HMAC), with context from the request.
+const journey = variant.journey({
+  sessionKey: session.id,
+  context: journeyContext({ url: req.url, referrer: req.headers.referer, userAgent, acceptLanguage }),
+});
+journey.navigate("/checkout");
+await variant.resolve(ctx, { journey }); // exposures
+await variant.flush();
+```
+
+Never use a user id as `sessionKey`: it would link visits. With a catalog,
+`variant-types` also writes a `Journeys` interface; pass it as
+`new VariantClient<Variations, Journeys>()` and undeclared names, properties
+and codes fail to compile. See `examples/nextjs-shop` for a server-rendered
+shop instrumented this way.
 
 ### Agent skills
 
@@ -385,6 +522,7 @@ To share it with a team, commit a `.mcp.json` and let each person set
 | `set_variation_status` | start, pause, complete with a winner, or reopen (`launch` scope) |
 | `get_results` | per-variant rates, uplift and p-value against control, and a verdict with the sample size still needed |
 | `generate_types` | the same TypeScript `variant-types` writes |
+| `get_journey_catalog`, `declare_journey_events`, `remove_journey_event` | the [journey](#user-journeys) catalog: what apps may send, undeclared names, and refusals by reason |
 | `list_activity` | recent changes made with tokens |
 
 `upsert_variation` is declarative and idempotent. Every argument besides the
@@ -420,6 +558,7 @@ curl -X PUT http://localhost:8080/api/v1/manage/services/acme%2Fweb%2Fstorefront
 | `GET`/`PUT /services/{service}/variations/{key}` | read / write |
 | `POST /services/{service}/variations/{key}/status` | launch |
 | `GET /services/{service}/variations/{key}/results?goal=` | read |
+| `GET`/`POST /services/{service}/journeys/catalog`, `DELETE /services/{service}/journeys/catalog/{kind}?name=` | read / write |
 
 ## Cloudflare edge
 

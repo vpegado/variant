@@ -1,5 +1,6 @@
 import { alwaysPresent, type FieldType, type PayloadField } from "./schema.ts";
 import type { VariationInfo } from "./index.ts";
+import type { JourneyEntry } from "./journey.ts";
 
 const TS_TYPES: Record<FieldType, string> = {
   string: "string",
@@ -38,10 +39,13 @@ function payloadType(schema: PayloadField[], indent: string): string {
  * `Variations` interface for `new VariantClient<Variations>()` and the
  * `payloadSchemas` used to check payloads at runtime.
  *
+ * With a journey catalog, it also writes a `Journeys` interface for
+ * `new VariantClient<Variations, Journeys>()`.
+ *
  * The server has a port of this (server/src/codegen.rs) for the management API
- * and MCP tools; test/fixtures/types.* keeps the two identical.
+ * and MCP tools; test/fixtures/types.* and journeys.* keep the two identical.
  */
-export function generateTypes(variations: VariationInfo[]): string {
+export function generateTypes(variations: VariationInfo[], journeys: JourneyEntry[] = []): string {
   // Plain code-unit order (not localeCompare), so the server's generator matches byte for byte.
   const sorted = [...variations].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const entries = sorted.map((v) => {
@@ -80,5 +84,47 @@ ${entries.join("\n")}
 export const payloadSchemas: PayloadSchemas<Variations> = {
 ${schemas.join("\n")}
 };
-`;
+${journeysType(journeys)}`;
+}
+
+function byCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function journeysType(catalog: JourneyEntry[]): string {
+  if (catalog.length === 0) return "";
+  const sorted = [...catalog].sort((a, b) => byCodeUnits(a.name, b.name));
+  const of = (kind: JourneyEntry["kind"]) => sorted.filter((e) => e.kind === kind);
+  const block = (lines: string[], indent: string) => (lines.length === 0 ? "{}" : `{\n${lines.join("\n")}\n${indent}}`);
+  const props = (e: JourneyEntry, indent: string) =>
+    block(
+      Object.keys(e.properties ?? {})
+        .sort(byCodeUnits)
+        .map((key) => {
+          const p = e.properties![key]!;
+          const type = p.type === "enum" ? p.values.map((v) => JSON.stringify(v)).join(" | ") : p.type;
+          return `${indent}  ${prop(key)}?: ${type};`;
+        }),
+      indent,
+    );
+  const routes = of("route").map((e) => JSON.stringify(e.name));
+  const interactions = of("interaction").map(
+    (e) => `${comment(e.description?.trim(), "    ")}    ${JSON.stringify(e.name)}: ${props(e, "    ")};`,
+  );
+  const outcomes = of("outcome").map((e) => {
+    const codes = (e.codes ?? []).map((c) => JSON.stringify(c));
+    return (
+      `${comment(e.description?.trim(), "    ")}    ${JSON.stringify(e.name)}: {\n` +
+      `      code: ${codes.length > 0 ? codes.join(" | ") : "never"};\n` +
+      `      props: ${props(e, "      ")};\n` +
+      `    };`
+    );
+  });
+  return (
+    `\nexport interface Journeys {\n` +
+    `  routes: ${routes.length > 0 ? routes.join(" | ") : "never"};\n` +
+    `  interactions: ${block(interactions, "  ")};\n` +
+    `  outcomes: ${block(outcomes, "  ")};\n` +
+    `}\n`
+  );
 }

@@ -40,6 +40,7 @@ async fn harness(edge_secret: Option<&str>) -> Harness {
         password_login: true,
         configs: Default::default(),
         writer: Default::default(),
+        journeys: Default::default(),
     };
     Harness {
         app: app(state),

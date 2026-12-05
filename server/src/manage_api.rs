@@ -46,6 +46,14 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v1/manage/services/{service}/types", get(types))
         .route(
+            "/api/v1/manage/services/{service}/journeys/catalog",
+            get(journey_catalog).post(declare_journey_entries),
+        )
+        .route(
+            "/api/v1/manage/services/{service}/journeys/catalog/{kind}",
+            axum::routing::delete(remove_journey_entry),
+        )
+        .route(
             "/api/v1/manage/services/{service}/activity",
             get(service_activity),
         )
@@ -284,6 +292,52 @@ async fn types(
 ) -> ApiResult<Response> {
     let code = manager(&s, &a).generate_types(&service).await?;
     Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], code).into_response())
+}
+
+async fn journey_catalog(
+    State(s): State<AppState>,
+    TokenAuth(a): TokenAuth,
+    Path(service): Path<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(manager(&s, &a).journey_catalog(&service).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Declare {
+    entries: Vec<crate::journeys::EntrySpec>,
+}
+
+async fn declare_journey_entries(
+    State(s): State<AppState>,
+    TokenAuth(a): TokenAuth,
+    Path(service): Path<String>,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    let b: Declare = parse(&body)?;
+    Ok(Json(
+        manager(&s, &a)
+            .declare_journey_entries(&service, b.entries)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct EntryName {
+    name: String,
+}
+
+async fn remove_journey_entry(
+    State(s): State<AppState>,
+    TokenAuth(a): TokenAuth,
+    Path((service, kind)): Path<(String, String)>,
+    Query(q): Query<EntryName>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(
+        manager(&s, &a)
+            .remove_journey_entry(&service, &kind, &q.name)
+            .await?,
+    ))
 }
 
 #[derive(Deserialize)]

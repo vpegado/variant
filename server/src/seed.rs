@@ -175,6 +175,25 @@ pub async fn seed_demo(pool: &Db, api_key: Option<&str>) -> anyhow::Result<Seede
         db::set_payload_schema(pool, v.id, &fields).await?;
     }
 
+    // Journey catalog for the shop: the page, the buy button, and the outcomes
+    // of buying and signing up.
+    let declared = crate::journeys::list_catalog(pool, service).await?;
+    if !declared.iter().any(|e| e.declared) {
+        let entries: Vec<crate::journeys::EntrySpec> = serde_json::from_value(json!([
+            { "kind": "route", "name": "/", "description": "The shop's front page" },
+            { "kind": "interaction", "name": "buy_click", "description": "Clicked a Buy button",
+              "properties": { "product": { "type": "enum", "values": ["ember", "fjord", "oat"] } } },
+            { "kind": "outcome", "name": "purchase", "description": "A purchase went through, or why not",
+              "properties": { "product": { "type": "enum", "values": ["ember", "fjord", "oat"] } },
+              "codes": ["out_of_stock", "payment_declined"] },
+            { "kind": "outcome", "name": "signup", "description": "Joined the newsletter",
+              "codes": ["invalid_email"] }
+        ]))?;
+        for e in &entries {
+            crate::journeys::declare(pool, service, e).await?;
+        }
+    }
+
     let api_key = match api_key {
         Some(k) if db::authenticate_api_key(pool, k).await?.is_some() => None,
         Some(k) => Some(db::create_api_key(pool, service, "demo", Some(k)).await?),

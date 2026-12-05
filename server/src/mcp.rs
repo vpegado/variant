@@ -35,7 +35,9 @@ You act as the token's user and can do only what their roles allow: viewers read
 maintainers also launch experiments, edit ones that have run, and manage services and API keys; organization admins and owners manage teams. \
 list_services shows only what the user can see, with their role (yourRole). When a call is refused for a role, tell the user which role is needed; don't retry. \
 After changing fields or variants, update the app's generated types with generate_types. \
-Read results with get_results and report its verdict; don't declare a winner the verdict does not support.";
+Read results with get_results and report its verdict; don't declare a winner the verdict does not support. \
+Apps can also send anonymous user journeys (navigation, interactions, outcomes) for funnels: declare what they send with declare_journey_events, \
+using route templates and enum, boolean or bucketed number properties, never anything that identifies a person.";
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/mcp", post(handle).get(no_stream).delete(no_stream))
@@ -252,6 +254,22 @@ async fn call_tool(m: &Manager<'_>, name: &str, args: &Value) -> Result<ToolOutp
                 opt_str(args, "goal"),
             )
             .await?),
+        "get_journey_catalog" => J(m.journey_catalog(&str_arg(args, "service")?).await?),
+        "declare_journey_events" => {
+            let entries = serde_json::from_value(arg(args, "entries")?.clone())
+                .map_err(|e| ManageError::Invalid(format!("invalid entries: {e}")))?;
+            J(
+                m.declare_journey_entries(&str_arg(args, "service")?, entries)
+                    .await?,
+            )
+        }
+        "remove_journey_event" => J(m
+            .remove_journey_entry(
+                &str_arg(args, "service")?,
+                &str_arg(args, "kind")?,
+                &str_arg(args, "name")?,
+            )
+            .await?),
         "generate_types" => ToolOutput::Text(m.generate_types(&str_arg(args, "service")?).await?),
         "list_activity" => J(m
             .activity(
@@ -307,6 +325,29 @@ fn tools() -> Vec<Value> {
             "attribute": { "type": "string", "description": "A context parameter of the service, or unitId." },
             "op": { "enum": ["eq", "neq", "in", "not_in", "contains", "starts_with", "gt", "gte", "lt", "lte", "exists", "not_exists"] },
             "value": { "description": "The value to compare with; an array for in / not_in." }
+        }
+    });
+    let property = json!({
+        "oneOf": [
+            { "type": "object", "required": ["type", "values"], "additionalProperties": false, "properties": {
+                "type": { "const": "enum" }, "values": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 50 } } },
+            { "type": "object", "required": ["type"], "additionalProperties": false, "properties": { "type": { "const": "boolean" } } },
+            { "type": "object", "required": ["type", "buckets"], "additionalProperties": false, "properties": {
+                "type": { "const": "number" },
+                "buckets": { "type": "array", "items": { "type": "number" }, "minItems": 1, "maxItems": 20,
+                    "description": "Increasing bounds; the number is stored as its bucket: [1, 5] gives <1, 1..5 or 5+." } } }
+        ]
+    });
+    let journey_entry = json!({
+        "type": "object",
+        "required": ["kind", "name"],
+        "additionalProperties": false,
+        "properties": {
+            "kind": { "enum": ["route", "interaction", "outcome"] },
+            "name": { "type": "string", "description": "A route template (/, /products/:id) or a name (add_to_cart, checkout: letters, digits, _ . : -)." },
+            "description": { "type": "string" },
+            "properties": { "type": "object", "additionalProperties": property, "description": "Up to 8, for interactions and outcomes." },
+            "codes": { "type": "array", "items": { "type": "string" }, "description": "Error codes an outcome may carry, e.g. card_declined." }
         }
     });
     vec![
@@ -424,6 +465,34 @@ fn tools() -> Vec<Value> {
             "description": "The TypeScript module `variant-types` writes for a service (Variations interface and payloadSchemas for @variant/client). Write it to the app's generated types file, e.g. src/variant-types.ts.",
             "inputSchema": { "type": "object", "required": ["service"], "properties": { "service": service_prop() } },
             "annotations": read_only(),
+        }),
+        json!({
+            "name": "get_journey_catalog",
+            "title": "Get journey catalog",
+            "description": "The routes, interactions and outcomes a service's apps may send as user journeys (with their properties and error codes), names apps sent that aren't declared yet, and how many values were refused in the last 7 days by reason (email, url, uuid, digits, token: personal data the guard caught).",
+            "inputSchema": { "type": "object", "required": ["service"], "properties": { "service": service_prop() } },
+            "annotations": read_only(),
+        }),
+        json!({
+            "name": "declare_journey_events",
+            "title": "Declare journey events",
+            "description": "Declare routes (templates like /products/:id), interactions (add_to_cart) and outcomes (checkout, with error codes) that apps send as user journeys, or change declared ones. \
+        Journeys are anonymous and only read in aggregate: properties are enums, booleans or numbers stored as buckets, never free text, ids or anything about a person. \
+        Undeclared names are kept without properties; undeclared properties and codes are dropped. Afterwards, update the app's types with generate_types.",
+            "inputSchema": { "type": "object", "required": ["service", "entries"], "properties": {
+                "service": service_prop(),
+                "entries": { "type": "array", "minItems": 1, "maxItems": 200, "items": journey_entry } } },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+        }),
+        json!({
+            "name": "remove_journey_event",
+            "title": "Remove journey event",
+            "description": "Remove a route, interaction or outcome from the journey catalog. Recorded events stay, without a name.",
+            "inputSchema": { "type": "object", "required": ["service", "kind", "name"], "properties": {
+                "service": service_prop(),
+                "kind": { "enum": ["route", "interaction", "outcome"] },
+                "name": { "type": "string" } } },
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false },
         }),
         json!({
             "name": "list_activity",

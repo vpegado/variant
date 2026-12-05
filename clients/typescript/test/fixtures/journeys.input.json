@@ -1,0 +1,22 @@
+[
+  { "kind": "route", "name": "/products/:id", "description": "A product page" },
+  { "kind": "route", "name": "/" },
+  { "kind": "route", "name": "/checkout" },
+  {
+    "kind": "interaction",
+    "name": "add_to_cart",
+    "description": "Clicked Add to cart",
+    "properties": {
+      "position": { "type": "enum", "values": ["hero", "grid"] },
+      "quantity": { "type": "number", "buckets": [1, 2, 5] }
+    }
+  },
+  { "kind": "interaction", "name": "open-filters" },
+  {
+    "kind": "outcome",
+    "name": "checkout",
+    "codes": ["card_declined", "out_of_stock"],
+    "properties": { "giftWrap": { "type": "boolean" } }
+  },
+  { "kind": "outcome", "name": "signup" }
+]

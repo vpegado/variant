@@ -19,6 +19,8 @@ use crate::engine::VariationConfig;
 pub struct ServiceConfig {
     pub variations: Vec<VariationConfig>,
     pub context_params: Vec<ContextParam>,
+    /// The declared journey catalog (routes, interactions, outcomes).
+    pub catalog: crate::journeys::Catalog,
 }
 
 #[derive(Debug, Default)]
@@ -44,6 +46,7 @@ impl ConfigCache {
         let config = Arc::new(ServiceConfig {
             variations: db::load_service_config(db, service_id).await?,
             context_params: db::list_context_params(db, service_id).await?,
+            catalog: crate::journeys::Catalog::load(db, service_id).await?,
         });
         self.services
             .write()

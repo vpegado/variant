@@ -50,6 +50,7 @@ async fn harness() -> Harness {
         password_login: true,
         configs: Default::default(),
         writer: Default::default(),
+        journeys: Default::default(),
     };
     Harness {
         writer: state.writer.clone(),
