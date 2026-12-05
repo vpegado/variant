@@ -5,12 +5,16 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
+use std::sync::Arc;
 use tower::ServiceExt;
+
+use variant_server::writer::DbWriter;
 use variant_server::{AppState, app, db, seed, web};
 
 struct Harness {
     app: Router,
     db: db::Db,
+    writer: Arc<DbWriter>,
     _dir: TempDir,
 }
 
@@ -48,6 +52,7 @@ async fn harness() -> Harness {
         writer: Default::default(),
     };
     Harness {
+        writer: state.writer.clone(),
         app: app(state),
         db: pool,
         _dir: TempDir(dir),
@@ -549,6 +554,8 @@ async fn variants_with_data_are_not_removed() {
     )
     .await;
     let (_, v) = call(&h.app, &t, "GET", path, None).await;
+    // Resolve's impressions are written in the background.
+    h.writer.flush(&h.db).await.unwrap();
     let with_data: Vec<String> = {
         let ids: Vec<i64> = sqlx::query_scalar("SELECT DISTINCT variant_id FROM events")
             .fetch_all(&h.db)

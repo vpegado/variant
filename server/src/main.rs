@@ -152,6 +152,7 @@ async fn main() -> anyhow::Result<()> {
                 writer: Default::default(),
             };
             let (db, writer) = (state.db.clone(), state.writer.clone());
+            writer.start(&db);
             let listener = tokio::net::TcpListener::bind(&bind)
                 .await
                 .with_context(|| format!("binding {bind}"))?;

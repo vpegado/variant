@@ -21,7 +21,11 @@ pub async fn connect(url: &str) -> anyhow::Result<Db> {
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Normal)
         .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(5));
+        .busy_timeout(Duration::from_secs(5))
+        // Never checkpoint inside a commit. The server's writer checkpoints in
+        // its own task (see `writer`); commands that only run briefly rely on
+        // the checkpoint SQLite makes when the last connection closes.
+        .pragma("wal_autocheckpoint", "0");
     let pool = SqlitePoolOptions::new()
         .max_connections(8)
         .connect_with(options)
