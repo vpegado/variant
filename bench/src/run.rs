@@ -235,7 +235,7 @@ fn report(a: &Args, machine: &serde_json::Value, steps: &[Step]) -> String {
 }
 
 /// What the numbers ran on.
-fn machine() -> serde_json::Value {
+pub(crate) fn machine() -> serde_json::Value {
     let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
     let cpuinfo = read("/proc/cpuinfo");
     let cpu = cpuinfo
@@ -267,11 +267,11 @@ fn machine() -> serde_json::Value {
             "kernel": kernel, "rustc": rustc, "summary": summary })
 }
 
-fn free_port() -> anyhow::Result<u16> {
+pub(crate) fn free_port() -> anyhow::Result<u16> {
     Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
 }
 
-fn remove_db(db: &Path) {
+pub(crate) fn remove_db(db: &Path) {
     for suffix in ["", "-wal", "-shm"] {
         let mut p = db.as_os_str().to_owned();
         p.push(suffix);
@@ -280,11 +280,11 @@ fn remove_db(db: &Path) {
 }
 
 /// A server process, stopped when dropped.
-struct Server(Child);
+pub(crate) struct Server(Child);
 
 impl Server {
     /// Its warnings and errors go to `log`, to explain failed requests.
-    fn start(binary: &Path, db: &Path, port: u16, log: &Path) -> anyhow::Result<Self> {
+    pub(crate) fn start(binary: &Path, db: &Path, port: u16, log: &Path) -> anyhow::Result<Self> {
         let db = std::fs::canonicalize(db)?;
         let log =
             std::fs::File::create(log).with_context(|| format!("creating {}", log.display()))?;
@@ -304,7 +304,7 @@ impl Server {
         Ok(Self(child))
     }
 
-    async fn wait_ready(&self, url: &str) -> anyhow::Result<()> {
+    pub(crate) async fn wait_ready(&self, url: &str) -> anyhow::Result<()> {
         let client = reqwest::Client::new();
         for _ in 0..100 {
             if client

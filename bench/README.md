@@ -104,6 +104,32 @@ marks each scenario's peak. `--out` also writes the results as JSON.
 `run` uses three datasets: one service with 10 experiments for every
 scenario, and with 2 and 50 experiments for the mix.
 
+## Dashboard as data grows
+
+`variant-bench dashboard` measures what happens to the dashboard, and to the
+app API next to it, as an experiment collects data:
+
+```sh
+./target/release/variant-bench dashboard --label laptop
+```
+
+For each size in `--sizes` (default `10k,1M,10M,50M` events per experiment)
+it generates a service with one experiment, about three impressions per unit,
+starts a release server on a copy and signs in as the dashboard user. Then:
+
+- **Page and refresh time:** the variation page, its results refresh (what an
+  open page requests every 10 s), and the refresh with one goal chosen,
+  `--runs` times each.
+- **The app API next to the dashboard:** `resolve-all-returning` and
+  `events-1` with `--clients` clients for `--duration` seconds, first with the
+  dashboard idle and then while a viewer refreshes every 10 s (back to back
+  when a refresh takes longer). Both share the SQLite file.
+- **Size:** bytes per million events and per million assignments, tables and
+  indexes, from SQLite's `dbstat`.
+
+The 50M dataset takes about 5.4 GB, plus as much again for the copy.
+Results go to `results/<label>-dashboard-<time>.md` and `.json`.
+
 ### How long generating takes
 
 On a laptop (NVMe SSD, release build), one experiment:

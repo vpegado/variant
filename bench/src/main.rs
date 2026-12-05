@@ -10,7 +10,11 @@
 //!
 //! `variant-bench run` does it all: datasets, a server per dataset, every
 //! scenario, and a results file.
+//!
+//! `variant-bench dashboard` measures the dashboard as data grows: page and
+//! refresh time, the app API next to a refreshing dashboard, and size.
 
+mod dashboard;
 mod generate;
 mod load;
 mod rng;
@@ -33,6 +37,8 @@ enum Command {
     Load(load::Args),
     /// Everything in one command: datasets, a server per dataset, all scenarios, a results file.
     Run(run::Args),
+    /// The dashboard as data grows: page and refresh time, the app API next to it, size.
+    Dashboard(dashboard::Args),
 }
 
 #[tokio::main]
@@ -41,5 +47,6 @@ async fn main() -> anyhow::Result<()> {
         Command::Generate(args) => generate::run(args).await,
         Command::Load(args) => load::run(args).await,
         Command::Run(args) => run::run(args).await,
+        Command::Dashboard(args) => dashboard::run(args).await,
     }
 }
