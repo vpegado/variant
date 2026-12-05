@@ -62,10 +62,19 @@ export interface JourneyContext {
   viewport?: "<480" | "480-767" | "768-1023" | "1024-1439" | ">=1440";
   /** Primary language subtag, e.g. "sv". */
   language?: string;
-  utm?: { source?: string; medium?: string; campaign?: string };
+  /**
+   * Campaign tags from the landing URL. `term` and `content` are read only
+   * when asked for (`utmTermAndContent`), and kept only when the service allows it.
+   */
+  utm?: { source?: string; medium?: string; campaign?: string; term?: string; content?: string };
   /** The referring site's domain, e.g. "google.com". */
   referrer?: string;
   appVersion?: string;
+  /**
+   * Context parameters the service keeps on journeys (marked safe in its
+   * settings), e.g. `{ plan: "pro" }`. Others are dropped by the server.
+   */
+  attributes?: Record<string, string | number | boolean>;
 }
 
 export interface JourneyOptions {
@@ -83,6 +92,11 @@ export interface JourneyOptions {
   session?: "visit" | "page";
   /** Context to send. In browsers it is read from the page and merged with this. */
   context?: JourneyContext;
+  /**
+   * In browsers: also read `utm_term` and `utm_content` from the page URL.
+   * Off by default: they often carry search terms people typed.
+   */
+  utmTermAndContent?: boolean;
 }
 
 type JourneyEvent =
@@ -131,7 +145,7 @@ export class Journey<J extends JourneyShape = AnyJourneys> {
   /** @internal Use `VariantClient.journey()`. */
   constructor(transport: JourneyTransport, options: JourneyOptions = {}) {
     this.#transport = transport;
-    const context = { ...(inBrowser() ? browserContext() : {}), ...options.context };
+    const context = { ...(inBrowser() ? browserContext(options.utmTermAndContent ?? false) : {}), ...options.context };
     this.#context = Object.keys(context).length > 0 ? context : undefined;
     if (options.sessionKey) {
       this.#session = hmacHex(transport.apiKey, options.sessionKey).then(
@@ -342,6 +356,8 @@ export function journeyContext(request: {
   userAgent?: string | null;
   acceptLanguage?: string | null;
   appVersion?: string;
+  /** Also read `utm_term` and `utm_content` (off by default). */
+  utmTermAndContent?: boolean;
 }): JourneyContext {
   const ctx: JourneyContext = {};
   if (request.userAgent) Object.assign(ctx, fromUserAgent(request.userAgent));
@@ -352,7 +368,7 @@ export function journeyContext(request: {
     try {
       const url = new URL(request.url);
       host = url.hostname;
-      const utm = utmFrom(url.searchParams);
+      const utm = utmFrom(url.searchParams, request.utmTermAndContent ?? false);
       if (utm) ctx.utm = utm;
     } catch {
       // Not a URL: no UTM tags.
@@ -364,7 +380,7 @@ export function journeyContext(request: {
   return ctx;
 }
 
-function browserContext(): JourneyContext {
+function browserContext(extendedUtm: boolean): JourneyContext {
   const w = globalThis as unknown as Partial<Window & typeof globalThis>;
   const ctx: JourneyContext = { ...fromUserAgent(w.navigator?.userAgent ?? "") };
   const width = w.innerWidth;
@@ -372,7 +388,7 @@ function browserContext(): JourneyContext {
   const language = w.navigator?.language;
   if (language) ctx.language = language.split(/[-_]/)[0]!.toLowerCase();
   try {
-    const utm = utmFrom(new URLSearchParams(w.location?.search ?? ""));
+    const utm = utmFrom(new URLSearchParams(w.location?.search ?? ""), extendedUtm);
     if (utm) ctx.utm = utm;
   } catch {
     // No location.
@@ -382,9 +398,12 @@ function browserContext(): JourneyContext {
   return ctx;
 }
 
-function utmFrom(params: URLSearchParams): JourneyContext["utm"] | undefined {
+function utmFrom(params: URLSearchParams, extended: boolean): JourneyContext["utm"] | undefined {
   const utm: NonNullable<JourneyContext["utm"]> = {};
-  for (const key of ["source", "medium", "campaign"] as const) {
+  const keys = extended
+    ? (["source", "medium", "campaign", "term", "content"] as const)
+    : (["source", "medium", "campaign"] as const);
+  for (const key of keys) {
     const value = params.get(`utm_${key}`)?.trim();
     if (value) utm[key] = value.toLowerCase().slice(0, 64);
   }

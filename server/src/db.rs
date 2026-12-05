@@ -392,11 +392,13 @@ pub struct ContextParam {
     pub key: String,
     pub kind: String,
     pub description: String,
+    /// Kept on journey sessions, for breakdowns.
+    pub journeys: bool,
 }
 
 pub async fn list_context_params(db: &Db, service_id: i64) -> Result<Vec<ContextParam>> {
     sqlx::query_as(
-        "SELECT id, key, kind, description FROM context_params WHERE service_id = ?1 ORDER BY key",
+        "SELECT id, key, kind, description, journeys FROM context_params WHERE service_id = ?1 ORDER BY key",
     )
     .bind(service_id)
     .fetch_all(db)

@@ -172,6 +172,14 @@ Rules, which the server also enforces:
 - `sessionKey` is a per-visit session id, **never** a user id or unit id: that
   would link visits.
 - Don't add cookies or storage for journeys: the client needs none.
+- Turn on `utmTermAndContent` or send `context.attributes` only when the user
+  asks; a maintainer must also allow them in the service's journey settings.
+
+To read journeys, define a funnel with the `upsert_funnel` MCP tool (steps are
+catalog entries) and read it with `get_funnel_results`. To see how an
+experiment changes behavior, split it with `by: "variation:<key>"`. Counts
+below the service's minimum group size come back `null`: report them as
+hidden, never estimate them. For the experiment's verdict, use `get_results`.
 
 ## Browser-only apps
 

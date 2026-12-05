@@ -43,11 +43,22 @@ fn pct(v: f64) -> String {
 }
 
 pub fn conversion_chart(days: &[String], series: &[Series]) -> Markup {
+    rate_chart("Cumulative conversion rate", "units", days, series)
+}
+
+/// A line chart of rates per day; `of` names what `exposed` counts.
+pub fn rate_chart(title: &str, of: &str, days: &[String], series: &[Series]) -> Markup {
     let max = series
         .iter()
         .flat_map(|s| s.values.iter().flatten())
         .fold(0.0f64, |a, b| a.max(*b));
     let (y_max, step) = nice_scale(max);
+    // Rates never pass 100 %: don't draw room above it.
+    let y_max = if max <= 1.0 && y_max > 1.0 {
+        1.0
+    } else {
+        y_max
+    };
     let plot_h = H - PAD_T - PAD_B;
     let n = days.len();
     let y = |v: f64| PAD_T + plot_h * (1.0 - v / y_max);
@@ -100,7 +111,7 @@ pub fn conversion_chart(days: &[String], series: &[Series]) -> Markup {
     html! {
         figure.chart {
             figcaption {
-                span.chart-title { "Cumulative conversion rate" }
+                span.chart-title { (title) }
                 @if series.len() >= 2 {
                     ul.legend {
                         @for s in series {
@@ -109,7 +120,7 @@ pub fn conversion_chart(days: &[String], series: &[Series]) -> Markup {
                     }
                 }
             }
-            svg viewBox={ "0 0 " (W) " " (H) } role="img" aria-label={ "Cumulative conversion rate by day. Latest: " (summary) } {
+            svg viewBox={ "0 0 " (W) " " (H) } role="img" aria-label={ (title) " by day. Latest: " (summary) } {
                 g.grid {
                     @for t in &ticks {
                         line x1=(PAD_L) x2=(W - pad_r) y1=(y(*t)) y2=(y(*t)) {}
@@ -137,9 +148,60 @@ pub fn conversion_chart(days: &[String], series: &[Series]) -> Markup {
                         @for (i, v) in s.values.iter().enumerate() {
                             @if let Some(v) = v {
                                 circle.hit cx=(format!("{:.1}", x(i))) cy=(format!("{:.1}", y(*v))) r="10" {
-                                    title { (s.label) " · " (days[i]) ": " (format!("{:.2} %", v * 100.0)) " of " (s.exposed[i]) " units" }
+                                    title { (s.label) " · " (days[i]) ": " (format!("{:.2} %", v * 100.0)) " of " (s.exposed[i]) " " (of) }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Bars of a count per day; hidden (small) days show as gaps.
+pub fn count_chart(title: &str, days: &[String], values: &[Option<i64>]) -> Markup {
+    let max = values.iter().flatten().copied().max().unwrap_or(0).max(1) as f64;
+    let (y_max, step) = {
+        let raw = max * 1.1 / 4.0;
+        let magnitude = 10f64.powf(raw.log10().floor()).max(1.0);
+        let step = [1.0, 2.0, 2.5, 5.0, 10.0]
+            .iter()
+            .map(|m| (m * magnitude).round().max(1.0))
+            .find(|s| *s >= raw)
+            .unwrap_or(raw.ceil());
+        (((max * 1.1) / step).ceil() * step, step)
+    };
+    let pad_r = 16.0;
+    let plot_w = W - PAD_L - pad_r;
+    let plot_h = H - PAD_T - PAD_B;
+    let n = values.len().max(1);
+    let slot = plot_w / n as f64;
+    let bar = (slot * 0.7).max(1.0);
+    let y = |v: f64| PAD_T + plot_h * (1.0 - v / y_max);
+    let ticks: Vec<f64> = (0..)
+        .map(|i| i as f64 * step)
+        .take_while(|t| *t <= y_max + 1e-9)
+        .collect();
+    let every = n.div_ceil(6).max(1);
+    html! {
+        figure.chart {
+            figcaption { span.chart-title { (title) } }
+            svg viewBox={ "0 0 " (W) " " (H) } role="img" aria-label={ (title) " per day" } {
+                g.grid {
+                    @for t in &ticks {
+                        line x1=(PAD_L) x2=(W - pad_r) y1=(y(*t)) y2=(y(*t)) {}
+                        text.axis x=(PAD_L - 8.0) y=(y(*t) + 4.0) text-anchor="end" { (super::ui::fmt_int(*t as i64)) }
+                    }
+                }
+                @for (i, day) in days.iter().enumerate() {
+                    @let cx = PAD_L + slot * (i as f64 + 0.5);
+                    @if (n - 1 - i).is_multiple_of(every) {
+                        text.axis x=(format!("{cx:.1}")) y=(H - 8.0) text-anchor="middle" { (day.get(5..).unwrap_or(day)) }
+                    }
+                    @if let Some(Some(v)) = values.get(i) {
+                        rect.bar x=(format!("{:.1}", cx - bar / 2.0)) y=(format!("{:.1}", y(*v as f64))) width=(format!("{bar:.1}")) height=(format!("{:.1}", PAD_T + plot_h - y(*v as f64))) {
+                            title { (day) ": " (super::ui::fmt_int(*v)) }
                         }
                     }
                 }

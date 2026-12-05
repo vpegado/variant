@@ -6,6 +6,7 @@ pub mod cf_access;
 mod chart;
 mod hierarchy;
 mod highlight;
+mod journeys;
 mod members;
 mod tokens;
 pub mod ui;
@@ -52,6 +53,18 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/services/{id}/params/{param_id}",
             delete(hierarchy::delete_param),
+        )
+        .route("/services/{id}/journeys", get(journeys::page))
+        .route(
+            "/services/{id}/journeys/settings",
+            post(journeys::save_settings),
+        )
+        .route("/services/{id}/funnels", post(journeys::create_funnel))
+        .route(
+            "/services/{id}/funnels/{funnel_id}",
+            get(journeys::funnel_page)
+                .post(journeys::update_funnel)
+                .delete(journeys::delete_funnel),
         )
         .route("/services/{id}/keys", post(hierarchy::create_key))
         .route(

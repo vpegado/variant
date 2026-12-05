@@ -434,6 +434,7 @@ pub async fn service_page(
             div.page-head {
                 h1 { (service.name) }
                 @if !service.description.is_empty() { p.muted { (service.description) } }
+                p { a href={ "/dash/services/" (service.id) "/journeys" } { "User journeys and funnels →" } }
             }
             (variations_section(&s.db, &service, here, None).await?)
             div.grid2 {

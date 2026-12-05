@@ -54,6 +54,26 @@ pub fn router() -> Router<AppState> {
             axum::routing::delete(remove_journey_entry),
         )
         .route(
+            "/api/v1/manage/services/{service}/journeys/overview",
+            get(journey_overview),
+        )
+        .route(
+            "/api/v1/manage/services/{service}/journeys/settings",
+            axum::routing::put(set_journey_settings),
+        )
+        .route(
+            "/api/v1/manage/services/{service}/funnels",
+            get(list_funnels),
+        )
+        .route(
+            "/api/v1/manage/services/{service}/funnels/{key}",
+            axum::routing::put(upsert_funnel).delete(delete_funnel),
+        )
+        .route(
+            "/api/v1/manage/services/{service}/funnels/{key}/results",
+            get(funnel_results),
+        )
+        .route(
             "/api/v1/manage/services/{service}/activity",
             get(service_activity),
         )
@@ -336,6 +356,91 @@ async fn remove_journey_entry(
     Ok(Json(
         manager(&s, &a)
             .remove_journey_entry(&service, &kind, &q.name)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct Days {
+    days: Option<i64>,
+    by: Option<String>,
+}
+
+async fn journey_overview(
+    State(s): State<AppState>,
+    TokenAuth(a): TokenAuth,
+    Path(service): Path<String>,
+    Query(q): Query<Days>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(
+        manager(&s, &a).journey_overview(&service, q.days).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct JourneySettingsBody {
+    min_group_size: Option<i64>,
+    utm_term_and_content: Option<bool>,
+    context_attributes: Option<Vec<String>>,
+}
+
+async fn set_journey_settings(
+    State(s): State<AppState>,
+    TokenAuth(a): TokenAuth,
+    Path(service): Path<String>,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    let b: JourneySettingsBody = parse(&body)?;
+    Ok(Json(
+        manager(&s, &a)
+            .set_journey_settings(
+                &service,
+                b.min_group_size,
+                b.utm_term_and_content,
+                b.context_attributes,
+            )
+            .await?,
+    ))
+}
+
+async fn list_funnels(
+    State(s): State<AppState>,
+    TokenAuth(a): TokenAuth,
+    Path(service): Path<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(manager(&s, &a).list_funnels(&service).await?))
+}
+
+async fn upsert_funnel(
+    State(s): State<AppState>,
+    TokenAuth(a): TokenAuth,
+    Path((service, key)): Path<(String, String)>,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    let spec: crate::funnels::FunnelSpec = parse(&body)?;
+    Ok(Json(
+        manager(&s, &a).upsert_funnel(&service, &key, spec).await?,
+    ))
+}
+
+async fn delete_funnel(
+    State(s): State<AppState>,
+    TokenAuth(a): TokenAuth,
+    Path((service, key)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(manager(&s, &a).delete_funnel(&service, &key).await?))
+}
+
+async fn funnel_results(
+    State(s): State<AppState>,
+    TokenAuth(a): TokenAuth,
+    Path((service, key)): Path<(String, String)>,
+    Query(q): Query<Days>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(
+        manager(&s, &a)
+            .funnel_results(&service, &key, q.by.as_deref(), q.days)
             .await?,
     ))
 }

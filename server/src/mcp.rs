@@ -37,7 +37,9 @@ list_services shows only what the user can see, with their role (yourRole). When
 After changing fields or variants, update the app's generated types with generate_types. \
 Read results with get_results and report its verdict; don't declare a winner the verdict does not support. \
 Apps can also send anonymous user journeys (navigation, interactions, outcomes) for funnels: declare what they send with declare_journey_events, \
-using route templates and enum, boolean or bucketed number properties, never anything that identifies a person.";
+using route templates and enum, boolean or bucketed number properties, never anything that identifies a person. \
+Define funnels with upsert_funnel and read them with get_funnel_results (split by variation:<key> to compare an experiment's variants) or get_journey_overview; \
+counts below the service's minimum group size come back null: say they are hidden, never estimate them.";
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/mcp", post(handle).get(no_stream).delete(no_stream))
@@ -270,6 +272,53 @@ async fn call_tool(m: &Manager<'_>, name: &str, args: &Value) -> Result<ToolOutp
                 &str_arg(args, "name")?,
             )
             .await?),
+        "list_funnels" => J(m.list_funnels(&str_arg(args, "service")?).await?),
+        "upsert_funnel" => {
+            let service = str_arg(args, "service")?;
+            let key = str_arg(args, "key")?;
+            let mut rest = args.as_object().cloned().unwrap_or_default();
+            rest.remove("service");
+            rest.remove("key");
+            let spec = serde_json::from_value(Value::Object(rest))
+                .map_err(|e| ManageError::Invalid(format!("invalid arguments: {e}")))?;
+            J(m.upsert_funnel(&service, &key, spec).await?)
+        }
+        "delete_funnel" => J(m
+            .delete_funnel(&str_arg(args, "service")?, &str_arg(args, "key")?)
+            .await?),
+        "get_funnel_results" => J(m
+            .funnel_results(
+                &str_arg(args, "service")?,
+                &str_arg(args, "key")?,
+                opt_str(args, "by"),
+                args.get("days").and_then(Value::as_i64),
+            )
+            .await?),
+        "get_journey_overview" => J(m
+            .journey_overview(
+                &str_arg(args, "service")?,
+                args.get("days").and_then(Value::as_i64),
+            )
+            .await?),
+        "set_journey_settings" => {
+            let attributes = match args.get("contextAttributes") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(serde_json::from_value::<Vec<String>>(v.clone()).map_err(
+                    |_| {
+                        ManageError::Invalid(
+                            "contextAttributes is a list of context parameter keys".into(),
+                        )
+                    },
+                )?),
+            };
+            J(m.set_journey_settings(
+                &str_arg(args, "service")?,
+                args.get("minGroupSize").and_then(Value::as_i64),
+                args.get("utmTermAndContent").and_then(Value::as_bool),
+                attributes,
+            )
+            .await?)
+        }
         "generate_types" => ToolOutput::Text(m.generate_types(&str_arg(args, "service")?).await?),
         "list_activity" => J(m
             .activity(
@@ -348,6 +397,17 @@ fn tools() -> Vec<Value> {
             "description": { "type": "string" },
             "properties": { "type": "object", "additionalProperties": property, "description": "Up to 8, for interactions and outcomes." },
             "codes": { "type": "array", "items": { "type": "string" }, "description": "Error codes an outcome may carry, e.g. card_declined." }
+        }
+    });
+    let funnel_step = json!({
+        "type": "object",
+        "required": ["kind", "name"],
+        "additionalProperties": false,
+        "properties": {
+            "kind": { "enum": ["navigation", "interaction", "outcome"] },
+            "name": { "type": "string", "description": "A route template for navigation (/checkout), else the interaction or outcome name." },
+            "status": { "enum": ["success", "error", "abandoned"], "description": "Outcomes only." },
+            "props": { "type": "object", "description": "Declared property values to match, e.g. {\"product\": \"oat\"}; numbers by their bucket label (1..5)." }
         }
     });
     vec![
@@ -493,6 +553,69 @@ fn tools() -> Vec<Value> {
                 "kind": { "enum": ["route", "interaction", "outcome"] },
                 "name": { "type": "string" } } },
             "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false },
+        }),
+        json!({
+            "name": "list_funnels",
+            "title": "List funnels",
+            "description": "A service's funnels over user journeys: their steps, order and time limit.",
+            "inputSchema": { "type": "object", "required": ["service"], "properties": { "service": service_prop() } },
+            "annotations": read_only(),
+        }),
+        json!({
+            "name": "upsert_funnel",
+            "title": "Create or update funnel",
+            "description": "Define a funnel: 2–10 steps, each a route, interaction or outcome from the journey catalog (declared, or a name apps have sent), \
+        optionally an outcome's status and up to 3 declared property values. Sessions reach a step when they have matched every step before it, in order unless ordered is false. Replaces the funnel with this key.",
+            "inputSchema": { "type": "object", "required": ["service", "key", "name", "steps"], "additionalProperties": false, "properties": {
+                "service": service_prop(),
+                "key": { "type": "string", "description": "e.g. checkout (lowercase letters, digits, - and _)." },
+                "name": { "type": "string", "description": "e.g. Checkout." },
+                "description": { "type": "string" },
+                "steps": { "type": "array", "minItems": 2, "maxItems": 10, "items": funnel_step },
+                "ordered": { "type": "boolean", "description": "Each step after the one before it (default true); false: in any order." },
+                "maxGapMinutes": { "type": "integer", "minimum": 1, "maximum": 1440, "description": "Ordered funnels: the most time between two steps." }
+            } },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+        }),
+        json!({
+            "name": "delete_funnel",
+            "title": "Delete funnel",
+            "description": "Delete a funnel definition. No journey data is deleted.",
+            "inputSchema": { "type": "object", "required": ["service", "key"], "properties": { "service": service_prop(), "key": { "type": "string" } } },
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false },
+        }),
+        json!({
+            "name": "get_funnel_results",
+            "title": "Get funnel results",
+            "description": "Sessions reaching each step of a funnel over the last days, with conversion from the start and from the previous step and the median time to the next step, \
+        optionally split by a session field, a context attribute or the variant of an experiment (with uplift and p-value against control, first step to last). \
+        Counts from fewer sessions than the service's minimum group size are null; report them as hidden, never estimate them.",
+            "inputSchema": { "type": "object", "required": ["service", "key"], "properties": {
+                "service": service_prop(),
+                "key": { "type": "string", "description": "The funnel's key." },
+                "by": { "type": "string", "description": "device, os, browser, viewport, language, country, utm_source, utm_medium, utm_campaign, utm_term, utm_content, referrer, landing, app_version, attr:<context parameter> or variation:<key>." },
+                "days": { "type": "integer", "minimum": 1, "maximum": 90, "description": "Default 30." } } },
+            "annotations": read_only(),
+        }),
+        json!({
+            "name": "get_journey_overview",
+            "title": "Get journey overview",
+            "description": "User journeys at a glance: sessions per day, top landing and exit routes, success, error and abandoned counts per outcome (with daily success rates), and the most common error codes. Small counts are hidden.",
+            "inputSchema": { "type": "object", "required": ["service"], "properties": {
+                "service": service_prop(), "days": { "type": "integer", "minimum": 1, "maximum": 90, "description": "Default 30." } } },
+            "annotations": read_only(),
+        }),
+        json!({
+            "name": "set_journey_settings",
+            "title": "Set journey settings",
+            "description": "Change a service's journey settings: the minimum group size below which counts are hidden, whether utm_term and utm_content are kept (they often carry search terms), \
+        and which context parameters are kept on sessions for breakdowns (only ones that can't identify anyone, like plan or tier). Arguments left out keep their value. Needs the maintainer role.",
+            "inputSchema": { "type": "object", "required": ["service"], "properties": {
+                "service": service_prop(),
+                "minGroupSize": { "type": "integer", "minimum": 5, "maximum": 1000, "description": "Default 10." },
+                "utmTermAndContent": { "type": "boolean" },
+                "contextAttributes": { "type": "array", "items": { "type": "string" }, "description": "All context parameter keys to keep (replaces the list)." } } },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
         }),
         json!({
             "name": "list_activity",

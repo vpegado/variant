@@ -325,7 +325,7 @@ async fn stats_section(db: &Db, v: &Variation, can: Can, goal: Option<&str>) -> 
         .collect();
 
     let goal_qs = goal
-        .map(|g| format!("?goal={}", urlencode(g)))
+        .map(|g| format!("?goal={}", ui::urlencode(g)))
         .unwrap_or_default();
     Ok(html! {
         section.card #stats hx-get={ "/dash/variations/" (v.id) "/stats" (goal_qs) } hx-trigger="every 10s" hx-swap="outerHTML" {
@@ -414,6 +414,13 @@ async fn stats_section(db: &Db, v: &Variation, can: Can, goal: Option<&str>) -> 
                 "Conversion rate = converted units ÷ exposed units. Significance: two-sided two-proportion z-test against control at α = 0.05. "
                 "Decide on a sample size up front; stopping as soon as a result turns significant inflates false positives."
             }
+            @if v.status() != Status::Draft {
+                p.small {
+                    a href={ "/dash/services/" (v.service_id) "/journeys?by=" (ui::urlencode(&format!("variation:{}", v.key))) "#funnels" } {
+                        "Compare funnels by variant →"
+                    }
+                }
+            }
             @if can.launch {
                 div.danger-zone {
                     button.link.danger hx-post={ "/dash/variations/" (v.id) "/reset" } hx-target="#stats" hx-swap="outerHTML"
@@ -422,17 +429,6 @@ async fn stats_section(db: &Db, v: &Variation, can: Can, goal: Option<&str>) -> 
             }
         }
     })
-}
-
-fn urlencode(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
 }
 
 // ---------------------------------------------------------------------------

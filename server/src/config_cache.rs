@@ -21,6 +21,7 @@ pub struct ServiceConfig {
     pub context_params: Vec<ContextParam>,
     /// The declared journey catalog (routes, interactions, outcomes).
     pub catalog: crate::journeys::Catalog,
+    pub journey_settings: crate::journeys::JourneySettings,
 }
 
 #[derive(Debug, Default)]
@@ -47,6 +48,7 @@ impl ConfigCache {
             variations: db::load_service_config(db, service_id).await?,
             context_params: db::list_context_params(db, service_id).await?,
             catalog: crate::journeys::Catalog::load(db, service_id).await?,
+            journey_settings: crate::journeys::load_settings(db, service_id).await?,
         });
         self.services
             .write()
