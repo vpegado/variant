@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use sqlx::SqliteConnection;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::db::{self, Db, Write};
@@ -42,6 +43,8 @@ const MAX_DELAY: Duration = Duration::from_secs(1);
 /// WAL size past which the writer is paused for a RESTART even if
 /// checkpoints are behind (1 GB): a last resort, if waiting isn't enough.
 const FORCE_RESTART_AT: i64 = 262_144;
+/// The longest a RESTART checkpoint waits for readers, with the writer paused.
+const RESTART_WAIT: &str = "PRAGMA busy_timeout = 100";
 
 type Reply = oneshot::Sender<Result<(), String>>;
 
@@ -268,13 +271,31 @@ async fn one_by_one(db: &Db, jobs: &[Job]) -> sqlx::Result<Vec<Result<(), String
 /// writes down to the disk's pace gradually, and the larger batches it causes
 /// write the same hot pages fewer times. At [`FORCE_RESTART_AT`] the writer is
 /// paused for a RESTART regardless.
+///
+/// A long read, such as the results of a large experiment, keeps the pages
+/// it started with, so no checkpoint can copy what was written after it began
+/// and the WAL can't be started over until it ends. Neither waiting nor
+/// pausing writes helps then, so the writer isn't slowed down, and a RESTART
+/// gives up on readers after 100 ms ([`RESTART_WAIT`]) rather than holding the
+/// writer for SQLite's usual 5 s.
 async fn checkpoints(db: Db, wal: Arc<Wal>) {
+    let mut conn: Option<SqliteConnection> = None;
     let mut copied = 0;
     loop {
         if db.is_closed() {
             return;
         }
-        match checkpoint(&db, &wal, &mut copied).await {
+        let result = match conn.as_mut() {
+            Some(c) => checkpoint(c, &wal, &mut copied).await,
+            None => match own_connection(&db).await {
+                Ok(c) => {
+                    conn = Some(c);
+                    continue;
+                }
+                Err(e) => Err(e),
+            },
+        };
+        match result {
             Ok(true) => tokio::task::yield_now().await,
             Ok(false) => tokio::time::sleep(CHECKPOINT_EVERY).await,
             Err(e) => {
@@ -282,16 +303,28 @@ async fn checkpoints(db: Db, wal: Arc<Wal>) {
                     return;
                 }
                 tracing::warn!(error = %e, "WAL checkpoint failed");
+                conn = None;
                 tokio::time::sleep(CHECKPOINT_EVERY).await;
             }
         }
     }
 }
 
+/// A connection for checkpoints alone, taken out of the pool, so its busy
+/// timeout can be [`RESTART_WAIT`].
+async fn own_connection(db: &Db) -> sqlx::Result<SqliteConnection> {
+    let mut conn = db.acquire().await?.detach();
+    sqlx::query(RESTART_WAIT).execute(&mut conn).await?;
+    Ok(conn)
+}
+
 /// One round; true if another should follow at once. `copied` is how many of
 /// the WAL's pages had been copied after the last round.
-async fn checkpoint(db: &Db, shared: &Wal, copied: &mut i64) -> sqlx::Result<bool> {
-    let mut conn = db.acquire().await?;
+async fn checkpoint(
+    conn: &mut SqliteConnection,
+    shared: &Wal,
+    copied: &mut i64,
+) -> sqlx::Result<bool> {
     let (_, wal, done): (i64, i64, i64) = sqlx::query_as("PRAGMA wal_checkpoint(PASSIVE)")
         .fetch_one(&mut *conn)
         .await?;
@@ -302,6 +335,12 @@ async fn checkpoint(db: &Db, shared: &Wal, copied: &mut i64) -> sqlx::Result<boo
         done
     };
     *copied = done;
+    if new == 0 && done < wal {
+        // Pages are left that couldn't be copied, and nothing could since
+        // the last round: a long read holds them back.
+        shared.pages.store(0, Ordering::Relaxed);
+        return Ok(false);
+    }
     shared.pages.store(wal, Ordering::Relaxed);
     if wal < RESTART_WAL_AT {
         return Ok(false);
@@ -312,15 +351,18 @@ async fn checkpoint(db: &Db, shared: &Wal, copied: &mut i64) -> sqlx::Result<boo
         }
         tracing::warn!(
             wal_pages = wal,
-            "WAL checkpoints are far behind the disk; pausing writes to catch up"
+            "WAL checkpoints are far behind; pausing writes to catch up"
         );
     }
     let _paused = shared.gate.lock().await;
-    sqlx::query("PRAGMA wal_checkpoint(RESTART)")
-        .execute(&mut *conn)
+    let (busy, _, _): (i64, i64, i64) = sqlx::query_as("PRAGMA wal_checkpoint(RESTART)")
+        .fetch_one(&mut *conn)
         .await?;
-    *copied = 0;
-    shared.pages.store(0, Ordering::Relaxed);
+    // Busy: a reader was still using the WAL, so it isn't started over yet.
+    if busy == 0 {
+        *copied = 0;
+        shared.pages.store(0, Ordering::Relaxed);
+    }
     Ok(false)
 }
 
