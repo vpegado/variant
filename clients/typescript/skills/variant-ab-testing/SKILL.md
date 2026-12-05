@@ -1,6 +1,6 @@
 ---
 name: variant-ab-testing
-description: Add A/B tests to an app with Variant, a self-hosted A/B testing service, using the @variant/client TypeScript library. Use when the user asks to A/B test, experiment with or split-test a feature, copy, layout or price; to show a variant from Variant; to report a conversion or goal; to generate or update variant-types; or when the code imports @variant/client.
+description: Add A/B tests and user journeys to an app with Variant, a self-hosted A/B testing service, using the @variant/client TypeScript library. Use when the user asks to A/B test, experiment with or split-test a feature, copy, layout or price; to show a variant from Variant; to report a conversion or goal; to track user journeys, funnels, navigation, interactions or errors anonymously; to generate or update variant-types; or when the code imports @variant/client.
 ---
 
 # A/B testing with Variant
@@ -137,6 +137,42 @@ await variant.flush(); // serverless handlers and server actions: before returni
 - Track **after** the action succeeded (order placed, signup stored), on the
   server when possible.
 
+## 5. User journeys (optional)
+
+Journeys record what people do on the way to a conversion: screens reached,
+interactions, and outcomes that succeed or fail. They are for **aggregate**
+funnels and must never carry anything about a person.
+
+1. **Declare the catalog first**, with the `declare_journey_events` MCP tool
+   (if connected) or by asking the user: route **templates** (`/products/:id`),
+   interaction names (`add_to_cart`) and outcomes (`checkout`) with their error
+   codes (`card_declined`). Properties are enums, booleans or bucketed numbers.
+   Then rerun `variant-types` and pass `Journeys` to the client:
+   `new VariantClient<Variations, Journeys>(…)`.
+2. **Record events.** In browsers: `const journey = variant.journey()` once per
+   page, `journey.autoNavigate({ routes })` in single-page apps. On servers: one
+   journey per request, with the app's own **per-visit** session id as
+   `sessionKey` and `journeyContext({ url, referrer, userAgent, acceptLanguage })`
+   as context, passed to `resolve`/`getVariant` as `journey`, then
+   `await variant.flush()` (or `after(() => variant.flush())` in Next.js pages).
+
+```ts
+journey.navigate("/checkout");                        // a template, not location.href
+journey.interact("add_to_cart", { position: "hero" });
+journey.outcome("checkout", "error", { code: "card_declined" });
+journey.outcome("checkout", "success");
+```
+
+Rules, which the server also enforces:
+
+- **Never** send ids, emails, names, search terms, free text, error messages or
+  stack traces: not in names, routes or properties. Map errors to a declared
+  code.
+- Navigate with templates; never pass `location.href` or a query string.
+- `sessionKey` is a per-visit session id, **never** a user id or unit id: that
+  would link visits.
+- Don't add cookies or storage for journeys: the client needs none.
+
 ## Browser-only apps
 
 The API is CORS-open, so a single-page app can use the client directly, but the
@@ -179,4 +215,5 @@ unit id for resolve and events.
 - [ ] Rendering reads the payload, not hard-coded per-variant branches, where possible.
 - [ ] An impression is recorded only when the variant is actually shown.
 - [ ] Conversions are tracked after success, with `await variant.flush()` in serverless code.
+- [ ] Journeys (if used): every name is declared in the catalog, routes are templates, and nothing sent identifies a person.
 - [ ] If the code needs a payload field or variant that does not exist yet, add it with the `upsert_variation` MCP tool (if connected) or ask the user to add it in the dashboard. A running variation must be paused first, with the user's OK. Then regenerate the types.

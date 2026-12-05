@@ -18,6 +18,7 @@ use crate::access::{Denied, Level, Perms};
 use crate::codegen::{self, TypeInput};
 use crate::db::{self, Db, ServicePath, Variant, Variation};
 use crate::engine::{self, Condition, Status};
+use crate::journeys::{self, EntrySpec, Kind};
 use crate::schema::{self, Field, FieldType};
 use crate::stats::{self, Counts};
 
@@ -479,6 +480,12 @@ impl Manager<'_> {
         self.actor.require(Scope::Read)?;
         let s = self.find_service(service).await?;
         let configs = db::load_service_config(self.db, s.id).await?;
+        let catalog: Vec<EntrySpec> = journeys::list_catalog(self.db, s.id)
+            .await?
+            .into_iter()
+            .filter(|e| e.declared)
+            .map(|e| e.spec)
+            .collect();
         let inputs: Vec<TypeInput> = configs
             .iter()
             .map(|c| TypeInput {
@@ -487,7 +494,7 @@ impl Manager<'_> {
                 variant_keys: c.variants.iter().map(|x| x.key.as_str()).collect(),
             })
             .collect();
-        Ok(codegen::generate_types(&inputs))
+        Ok(codegen::generate_types(&inputs, &catalog))
     }
 
     /// Per-variant results with significance against control and a verdict.
@@ -727,6 +734,102 @@ impl Manager<'_> {
         )
         .await?;
         self.service_view(&s).await
+    }
+
+    // -- Journeys -----------------------------------------------------------
+
+    /// The service's journey catalog: what apps may send, the undeclared names
+    /// they sent anyway, and what was refused in the last 7 days.
+    pub async fn journey_catalog(&self, service: &str) -> ManageResult<Value> {
+        self.actor.require(Scope::Read)?;
+        let s = self.find_service(service).await?;
+        self.catalog_view(&s).await
+    }
+
+    async fn catalog_view(&self, s: &ServicePath) -> ManageResult<Value> {
+        let (declared, undeclared): (Vec<_>, Vec<_>) = journeys::list_catalog(self.db, s.id)
+            .await?
+            .into_iter()
+            .partition(|e| e.declared);
+        let refused: Map<String, Value> = journeys::rejection_counts(self.db, s.id, 7)
+            .await?
+            .into_iter()
+            .map(|(reason, n)| (reason, json!(n)))
+            .collect();
+        Ok(json!({
+            "service": s.path(),
+            "declared": declared.into_iter().map(|e| e.spec).collect::<Vec<_>>(),
+            "undeclared": undeclared.into_iter()
+                .map(|e| json!({ "kind": e.spec.kind, "name": e.spec.name }))
+                .collect::<Vec<_>>(),
+            "refusedLast7Days": refused,
+        }))
+    }
+
+    /// Declare routes, interactions and outcomes, or change declared ones.
+    pub async fn declare_journey_entries(
+        &self,
+        service: &str,
+        entries: Vec<EntrySpec>,
+    ) -> ManageResult<Value> {
+        self.actor.require(Scope::Write)?;
+        let s = self.find_service(service).await?;
+        self.need_team(&s, Level::Maintain)?;
+        if entries.is_empty() || entries.len() > 200 {
+            return invalid("send 1–200 entries");
+        }
+        let mut seen = HashSet::new();
+        for e in &entries {
+            journeys::check_entry(e).map_err(ManageError::Invalid)?;
+            if !seen.insert((e.kind, e.name.as_str())) {
+                return invalid(format!("{} “{}” is listed twice", e.kind.as_str(), e.name));
+            }
+        }
+        for e in &entries {
+            journeys::declare(self.db, s.id, e).await?;
+        }
+        let names: Vec<String> = entries
+            .iter()
+            .map(|e| format!("{} {}", e.kind.as_str(), e.name))
+            .collect();
+        self.audit(
+            "journey_catalog.declare",
+            &format!("Declared {} in {}", names.join(", "), s.path()),
+            Some(s.id),
+            None,
+        )
+        .await?;
+        self.catalog_view(&s).await
+    }
+
+    /// Remove a catalog entry. Events already recorded keep no name.
+    pub async fn remove_journey_entry(
+        &self,
+        service: &str,
+        kind: &str,
+        name: &str,
+    ) -> ManageResult<Value> {
+        self.actor.require(Scope::Write)?;
+        let s = self.find_service(service).await?;
+        self.need_team(&s, Level::Maintain)?;
+        let kind: Kind = serde_json::from_value(json!(kind)).map_err(|_| {
+            ManageError::Invalid("kind must be route, interaction or outcome".into())
+        })?;
+        if !journeys::remove(self.db, s.id, kind, name).await? {
+            return Err(ManageError::NotFound(format!(
+                "{} has no {} “{name}” in its journey catalog",
+                s.path(),
+                kind.as_str()
+            )));
+        }
+        self.audit(
+            "journey_catalog.remove",
+            &format!("Removed {} {name} from {}", kind.as_str(), s.path()),
+            Some(s.id),
+            None,
+        )
+        .await?;
+        self.catalog_view(&s).await
     }
 
     pub async fn create_api_key(&self, service: &str, name: Option<&str>) -> ManageResult<Value> {

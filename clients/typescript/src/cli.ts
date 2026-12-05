@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * variant-types: generate TypeScript types for a service's variations.
+ * variant-types: generate TypeScript types for a service's variations and journey catalog.
  *
  *   variant-types --out src/variant-types.ts [--url http://localhost:8080] [--key vk_…]
  *
@@ -31,7 +31,8 @@ if (values.help || !values.key) {
 const client = new VariantClient({ baseUrl: values.url!, apiKey: values.key, onError: () => {} });
 let code: string;
 try {
-  code = generateTypes(await client.listVariations());
+  const [variations, journeys] = await Promise.all([client.listVariations(), client.listJourneyCatalog()]);
+  code = generateTypes(variations, journeys);
 } catch (e) {
   console.error(`variant-types: could not list variations from ${values.url}: ${(e as Error).message}`);
   process.exit(1);

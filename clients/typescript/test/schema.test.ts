@@ -110,3 +110,14 @@ test("generateTypes matches the shared fixture (also checked by the server's gen
   const expected = await readFile(new URL("types.expected.ts.txt", dir), "utf8");
   assert.equal(generateTypes(input), expected);
 });
+
+test("generateTypes writes the journey catalog like the server's generator", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const dir = new URL("./fixtures/", import.meta.url);
+  const catalog = JSON.parse(await readFile(new URL("journeys.input.json", dir), "utf8"));
+  const expected = await readFile(new URL("journeys.expected.ts.txt", dir), "utf8");
+  const code = generateTypes([], catalog);
+  assert.equal(code.slice(code.indexOf("\nexport interface Journeys")), expected);
+  // Without a catalog nothing is added.
+  assert.ok(!generateTypes([]).includes("Journeys"));
+});

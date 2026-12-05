@@ -907,6 +907,8 @@ pub enum Write {
         value: Option<f64>,
         at: i64,
     },
+    /// One request to `POST /api/v1/journeys`.
+    Journey(Box<crate::journeys::JourneyWrite>),
 }
 
 /// Rows per multi-row INSERT: 7 columns × 500 stays far below SQLite's
@@ -951,7 +953,7 @@ pub async fn insert_writes(conn: &mut sqlx::SqliteConnection, writes: &[&Write])
     let events: Vec<EventRow> = writes
         .iter()
         .filter_map(|w| match *w {
-            Write::Assign { .. } => None,
+            Write::Assign { .. } | Write::Journey(_) => None,
             Write::Impression {
                 variation_id,
                 variant_id,
@@ -1017,6 +1019,11 @@ pub async fn insert_writes(conn: &mut sqlx::SqliteConnection, writes: &[&Write])
                 .bind(at);
         }
         q.execute(&mut *conn).await?;
+    }
+    for w in writes {
+        if let Write::Journey(journey) = w {
+            crate::journeys::insert(conn, journey).await?;
+        }
     }
     Ok(())
 }

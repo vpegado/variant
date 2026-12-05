@@ -83,6 +83,7 @@ async fn harness(o: Options) -> Harness {
         password_login: o.password_login,
         configs: Default::default(),
         writer: Default::default(),
+        journeys: Default::default(),
     };
     Harness {
         app: app(state),

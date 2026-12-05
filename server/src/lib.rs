@@ -7,6 +7,7 @@ pub mod config_cache;
 pub mod db;
 pub mod edge;
 pub mod engine;
+pub mod journeys;
 pub mod manage;
 pub mod manage_api;
 pub mod mcp;
@@ -36,6 +37,8 @@ pub struct AppState {
     pub configs: std::sync::Arc<config_cache::ConfigCache>,
     /// Writes the app API's rows with group commit.
     pub writer: std::sync::Arc<writer::DbWriter>,
+    /// User journeys: which proxy to trust for client addresses, and the day's salt.
+    pub journeys: std::sync::Arc<journeys::JourneyState>,
 }
 
 pub fn app(state: AppState) -> Router {

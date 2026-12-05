@@ -37,3 +37,27 @@ export const payloadSchemas: PayloadSchemas<Variations> = {
     { key: "badge", type: "string" },
   ],
 };
+
+export interface Journeys {
+  routes: "/";
+  interactions: {
+    /** Clicked a Buy button */
+    "buy_click": {
+      product?: "ember" | "fjord" | "oat";
+    };
+  };
+  outcomes: {
+    /** A purchase went through, or why not */
+    "purchase": {
+      code: "out_of_stock" | "payment_declined";
+      props: {
+        product?: "ember" | "fjord" | "oat";
+      };
+    };
+    /** Joined the newsletter */
+    "signup": {
+      code: "invalid_email";
+      props: {};
+    };
+  };
+}

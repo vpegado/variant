@@ -165,6 +165,7 @@ async fn fixture() -> Fixture {
         password_login: true,
         configs: Default::default(),
         writer: Default::default(),
+        journeys: Default::default(),
     };
     Fixture {
         app: app(state),

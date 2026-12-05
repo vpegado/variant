@@ -1,7 +1,7 @@
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
-use variant_server::{AppState, app, db, seed, web};
+use variant_server::{AppState, app, db, journeys, seed, web};
 
 #[derive(Parser)]
 #[command(name = "variant", version, about = "Self-hosted A/B testing service")]
@@ -56,6 +56,16 @@ struct ServeArgs {
     /// Allow signing in with email and password (turn off to use only Cloudflare Access).
     #[arg(long, env = "VARIANT_PASSWORD_LOGIN", default_value_t = true, action = clap::ArgAction::Set)]
     password_login: bool,
+    /// The proxy in front of the server, whose headers give the client's
+    /// address for journey sessions: none (the TCP peer), cloudflare
+    /// (CF-Connecting-IP, and CF-IPCountry for the country) or forwarded
+    /// (X-Forwarded-For). The address is hashed and never stored.
+    #[arg(long, env = "VARIANT_TRUSTED_PROXY", default_value = "none", value_parser = parse_proxy)]
+    trusted_proxy: journeys::TrustedProxy,
+}
+
+fn parse_proxy(s: &str) -> Result<journeys::TrustedProxy, String> {
+    journeys::TrustedProxy::parse(s).ok_or_else(|| "expected none, cloudflare or forwarded".into())
 }
 
 #[derive(Subcommand)]
@@ -106,6 +116,7 @@ async fn main() -> anyhow::Result<()> {
                 cf_access_aud,
                 cf_access_create_users,
                 password_login,
+                trusted_proxy,
             } = cli.serve;
             let cf_access = match (cf_access_team, cf_access_aud) {
                 (Some(team), Some(aud)) if !team.trim().is_empty() && !aud.trim().is_empty() => {
@@ -150,6 +161,7 @@ async fn main() -> anyhow::Result<()> {
                 password_login,
                 configs: Default::default(),
                 writer: Default::default(),
+                journeys: std::sync::Arc::new(journeys::JourneyState::new(trusted_proxy)),
             };
             let (db, writer) = (state.db.clone(), state.writer.clone());
             writer.start(&db);
@@ -157,9 +169,12 @@ async fn main() -> anyhow::Result<()> {
                 .await
                 .with_context(|| format!("binding {bind}"))?;
             tracing::info!("Variant listening on http://{}", listener.local_addr()?);
-            axum::serve(listener, app(state))
-                .with_graceful_shutdown(shutdown())
-                .await?;
+            axum::serve(
+                listener,
+                app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .with_graceful_shutdown(shutdown())
+            .await?;
             // Requests have finished; write the impressions still queued.
             writer.flush(&db).await?;
             tracing::info!("stopped");

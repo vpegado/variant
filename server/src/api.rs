@@ -41,6 +41,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/resolve", post(resolve))
         .route("/api/v1/events", post(events))
         .route("/api/v1/variations", get(list_variations))
+        .route("/api/v1/journeys", post(crate::journeys::ingest))
+        .route("/api/v1/journeys/catalog", get(crate::journeys::catalog))
         .layer(cors)
 }
 
@@ -48,10 +50,10 @@ pub fn router() -> Router<AppState> {
 // Errors and auth
 
 #[derive(Debug)]
-pub struct ApiError(StatusCode, String);
+pub struct ApiError(pub(crate) StatusCode, pub(crate) String);
 
 impl ApiError {
-    fn bad_request(msg: impl Into<String>) -> Self {
+    pub(crate) fn bad_request(msg: impl Into<String>) -> Self {
         Self(StatusCode::BAD_REQUEST, msg.into())
     }
 }
@@ -106,7 +108,7 @@ impl FromRequestParts<AppState> for ServiceAuth {
 }
 
 /// Parse a JSON body regardless of content type (sendBeacon posts text/plain).
-fn parse_body<T: DeserializeOwned>(body: &Bytes) -> Result<T, ApiError> {
+pub(crate) fn parse_body<T: DeserializeOwned>(body: &Bytes) -> Result<T, ApiError> {
     if body.len() > MAX_BODY_BYTES {
         return Err(ApiError(
             StatusCode::PAYLOAD_TOO_LARGE,
