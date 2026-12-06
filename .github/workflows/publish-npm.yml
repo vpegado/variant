@@ -1,0 +1,58 @@
+# Publish @variant/client to npm when a tag like `client-typescript-v0.2.0` is pushed.
+#
+# The tag must match the version in clients/typescript/package.json. The job
+# tests and builds the package, then publishes it with provenance.
+#
+# Authentication, in order of preference:
+#   1. npm trusted publishing (OIDC): on npmjs.com, under the package's
+#      Settings > Trusted publishing, add GitHub Actions with repository
+#      vpegado/variant and workflow publish-npm.yml. No secret is needed.
+#   2. The NPM_TOKEN repository secret: a granular access token with read and
+#      write access to the package and "bypass 2FA" enabled. Trusted
+#      publishing can only be set up once the package exists, so the first
+#      publish needs this (or a manual `npm publish`).
+name: Publish npm package
+
+on:
+  push:
+    tags: ["client-typescript-v*"]
+
+concurrency:
+  group: publish-npm
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write # npm trusted publishing and provenance
+
+jobs:
+  publish:
+    name: Publish @variant/client
+    runs-on: ubuntu-latest
+    environment: npm
+    defaults:
+      run:
+        working-directory: clients/typescript
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: clients/typescript/package-lock.json
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@latest
+      - name: Check the tag matches package.json
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "${GITHUB_REF_NAME}" != "client-typescript-v${version}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ${version}"
+            exit 1
+          fi
+      # `prepare` builds dist/ as part of the install.
+      - run: npm ci
+      - run: npm test
+      - run: npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
