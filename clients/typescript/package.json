@@ -37,6 +37,6 @@
     "typescript": "^7.0.2"
   },
   "bin": {
-    "variant-types": "./dist/cli.js"
+    "variant-types": "dist/cli.js"
   }
 }
