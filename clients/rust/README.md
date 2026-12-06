@@ -6,7 +6,7 @@ payloads into your own types, and sends conversions in batches.
 
 ```toml
 [dependencies]
-variant-client = { git = "https://github.com/vpegado/variant" }
+variant-client = "0.1"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```

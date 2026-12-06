@@ -63,7 +63,7 @@ mod rust {
         };
         let sections = vec![
             section("install", "Install", html! {
-                (code("Cargo.toml", "[dependencies]\nvariant-client = { git = \"https://github.com/vpegado/variant\" }\nserde = { version = \"1\", features = [\"derive\"] }\ntokio = { version = \"1\", features = [\"macros\", \"rt-multi-thread\"] }"))
+                (code("Cargo.toml", "[dependencies]\nvariant-client = \"0.1\"\nserde = { version = \"1\", features = [\"derive\"] }\ntokio = { version = \"1\", features = [\"macros\", \"rt-multi-thread\"] }"))
                 p { "You need a Variant server (or the edge) and a service API key from the dashboard: " strong { "service → API keys" } "." }
             }),
             section("first", "Your first variant", html! {
