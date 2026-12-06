@@ -3,14 +3,10 @@
 # The tag must match the version in clients/typescript/package.json. The job
 # tests and builds the package, then publishes it with provenance.
 #
-# Authentication, in order of preference:
-#   1. npm trusted publishing (OIDC): on npmjs.com, under the package's
-#      Settings > Trusted publishing, add GitHub Actions with repository
-#      vpegado/variant and workflow publish-npm.yml. No secret is needed.
-#   2. The NPM_TOKEN repository secret: a granular access token with read and
-#      write access to the package and "bypass 2FA" enabled. Trusted
-#      publishing can only be set up once the package exists, so the first
-#      publish needs this (or a manual `npm publish`).
+# Authentication is npm trusted publishing (OIDC) only: on npmjs.com, under the
+# package's Settings > Trusted publishing, add GitHub Actions with repository
+# vpegado/variant, workflow publish-npm.yml and environment npm. No token or
+# secret is used.
 name: Publish npm package
 
 on:
@@ -54,5 +50,3 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
