@@ -15,7 +15,7 @@ team → service → variation**. A *variation* is one A/B test. It has:
 
 This skill covers the experiment side: designing, creating, launching and
 reading results. For the code side, see the `variant-ab-testing` skill:
-rendering variants and tracking conversions with `@variant/client`.
+rendering variants and tracking conversions with `@vpegado/variant-client`.
 
 ## Connect
 

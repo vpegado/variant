@@ -699,7 +699,7 @@ pub async fn revoke_key(
 
 fn quickstart(public_url: &str) -> Markup {
     let code = format!(
-        r#"import {{ VariantClient }} from "@variant/client";
+        r#"import {{ VariantClient }} from "@vpegado/variant-client";
 
 const variant = new VariantClient({{
   baseUrl: "{public_url}",

@@ -523,7 +523,7 @@ fn tools() -> Vec<Value> {
         json!({
             "name": "generate_types",
             "title": "Generate TypeScript types",
-            "description": "The TypeScript module `variant-types` writes for a service (Variations interface and payloadSchemas for @variant/client). Write it to the app's generated types file, e.g. src/variant-types.ts.",
+            "description": "The TypeScript module `variant-types` writes for a service (Variations interface and payloadSchemas for @vpegado/variant-client). Write it to the app's generated types file, e.g. src/variant-types.ts.",
             "inputSchema": { "type": "object", "required": ["service"], "properties": { "service": service_prop() } },
             "annotations": read_only(),
         }),

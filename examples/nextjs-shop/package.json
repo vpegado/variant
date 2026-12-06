@@ -14,7 +14,7 @@
     "types:check": "variant-types --out lib/variant-types.ts --check"
   },
   "dependencies": {
-    "@variant/client": "file:../../clients/typescript",
+    "@vpegado/variant-client": "file:../../clients/typescript",
     "next": "16.4.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

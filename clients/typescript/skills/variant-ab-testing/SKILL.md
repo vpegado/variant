@@ -1,6 +1,6 @@
 ---
 name: variant-ab-testing
-description: Add A/B tests and user journeys to an app with Variant, a self-hosted A/B testing service, using the @variant/client TypeScript library. Use when the user asks to A/B test, experiment with or split-test a feature, copy, layout or price; to show a variant from Variant; to report a conversion or goal; to track user journeys, funnels, navigation, interactions or errors anonymously; to generate or update variant-types; or when the code imports @variant/client.
+description: Add A/B tests and user journeys to an app with Variant, a self-hosted A/B testing service, using the @vpegado/variant-client TypeScript library. Use when the user asks to A/B test, experiment with or split-test a feature, copy, layout or price; to show a variant from Variant; to report a conversion or goal; to track user journeys, funnels, navigation, interactions or errors anonymously; to generate or update variant-types; or when the code imports @vpegado/variant-client.
 ---
 
 # A/B testing with Variant
@@ -20,7 +20,7 @@ added in the dashboard without a deploy.
 ## 1. Set up
 
 ```sh
-npm install @variant/client
+npm install @vpegado/variant-client
 ```
 
 Configuration comes from the environment. Never hard-code the key:
@@ -47,7 +47,7 @@ Create **one client per process** and share it:
 
 ```ts
 // src/variant.ts
-import { VariantClient, type Fallback } from "@variant/client";
+import { VariantClient, type Fallback } from "@vpegado/variant-client";
 import { payloadSchemas, type Variations } from "./variant-types";
 
 export const variant = new VariantClient<Variations>({

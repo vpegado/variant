@@ -1,6 +1,6 @@
 import "server-only";
 import { cookies, headers } from "next/headers";
-import { journeyContext } from "@variant/client";
+import { journeyContext } from "@vpegado/variant-client";
 import { variant } from "./variant";
 import { URL_HEADER, VISIT_COOKIE, VISIT_HEADER } from "./unit";
 

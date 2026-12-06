@@ -381,15 +381,15 @@ mod ts {
 
     pub fn start() -> (Markup, Vec<Section>) {
         let lede = html! {
-            p { code { "@variant/client" } " is the TypeScript client. It has no runtime dependencies and needs only " code { "fetch" } ", so it runs in Node.js 20 and later, edge runtimes and browsers. With generated types, variation keys, variant keys and payload fields are checked by the compiler." }
+            p { code { "@vpegado/variant-client" } " is the TypeScript client. It has no runtime dependencies and needs only " code { "fetch" } ", so it runs in Node.js 20 and later, edge runtimes and browsers. With generated types, variation keys, variant keys and payload fields are checked by the compiler." }
         };
         let sections = vec![
             section("install", "Install", html! {
-                (code("Shell", "npm install @variant/client"))
+                (code("Shell", "npm install @vpegado/variant-client"))
                 p { "You need a Variant server (or the edge) and a service API key from the dashboard: " strong { "service → API keys" } "." }
             }),
             section("first", "Your first variant", html! {
-                (code("TypeScript", r#"import { VariantClient } from "@variant/client";
+                (code("TypeScript", r#"import { VariantClient } from "@vpegado/variant-client";
 
 const variant = new VariantClient({
   baseUrl: process.env.VARIANT_URL!,
@@ -453,7 +453,7 @@ await variant.flush(); // in serverless handlers, before returning"#))
 export const payloadSchemas: PayloadSchemas<Variations> = { /* … */ };"#))
             }),
             section("use", "Using them", html! {
-                (code("TypeScript", r#"import { VariantClient } from "@variant/client";
+                (code("TypeScript", r#"import { VariantClient } from "@vpegado/variant-client";
 import { payloadSchemas, type Journeys, type Variations } from "./variant-types";
 
 const variant = new VariantClient<Variations, Journeys>({
@@ -573,7 +573,7 @@ journey.outcome("checkout", "error", { code: "card_declined" });"#))
                 p { "Records the current route now and on every history change. Paths are matched against the templates (literal segments win over parameters); others are reduced to a template. Call the returned function to stop." }
             }),
             section("server", "On a server", html! {
-                (code("TypeScript", r#"import { journeyContext } from "@variant/client";
+                (code("TypeScript", r#"import { journeyContext } from "@vpegado/variant-client";
 
 const journey = variant.journey({
   sessionKey: session.visitId, // per visit, never a user id; sent only as an HMAC
@@ -612,7 +612,7 @@ await variant.flush();"#))
 
     pub fn reference() -> (Markup, Vec<Section>) {
         let lede = html! {
-            p { "The options, methods and types of " code { "@variant/client" } "." }
+            p { "The options, methods and types of " code { "@vpegado/variant-client" } "." }
         };
         let sections = vec![
             section("options", "Client options", api_table(["Option", "Meaning"], &[
@@ -644,7 +644,7 @@ await variant.flush();"#))
                 ("fromUserAgent(ua)", html! { "Device, OS and browser families." }),
                 ("validatePayload(schema, payload)", html! { "The runtime schema check; returns the problems." }),
                 ("VariantError", html! { "Errors passed to " code { "onError" } ", with an HTTP " code { "status" } " when there was one." }),
-                ("generateTypes (from \"@variant/client/codegen\")", html! { "What " code { "variant-types" } " runs." }),
+                ("generateTypes (from \"@vpegado/variant-client/codegen\")", html! { "What " code { "variant-types" } " runs." }),
             ])),
             section("skills", "Agent skills", html! {
                 p { "The package ships two Agent Skills for coding agents:" }
@@ -652,7 +652,7 @@ await variant.flush();"#))
                     ("skills/variant-ab-testing", html! { "add Variant to an app: setup and generated types, stable unit ids, fallbacks, impressions, conversions and " code { "flush()" } "." }),
                     ("skills/variant-experiments", html! { "design, create, launch and read experiments with the MCP tools, launching only on the user's go-ahead." }),
                 ]))
-                (code("Shell", "mkdir -p .claude/skills\ncp -r node_modules/@variant/client/skills/* .claude/skills/"))
+                (code("Shell", "mkdir -p .claude/skills\ncp -r node_modules/@vpegado/variant-client/skills/* .claude/skills/"))
             }),
         ];
         (lede, sections)

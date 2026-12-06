@@ -18,7 +18,7 @@ Organization ─┬─ Team ─┬─ Service ─┬─ API keys
 | Path                     | What                                                         |
 |--------------------------|--------------------------------------------------------------|
 | `server/`                | Rust service: HTTP API and dashboard (axum, SQLite, htmx 4.0.2); the dashboard is under `/dash` |
-| `clients/typescript/`    | `@variant/client`, the TypeScript client (no runtime dependencies) |
+| `clients/typescript/`    | `@vpegado/variant-client`, the TypeScript client (no runtime dependencies) |
 | `clients/rust/`          | `variant-client`, the Rust client (async, Tokio + reqwest)     |
 | `edge/`                  | The app-facing API on Cloudflare Workers, one SQLite Durable Object per service |
 | `bench/`                 | Capacity benchmarks: a generator for large test databases (load scripts to follow) |
@@ -174,7 +174,7 @@ This writes a `Variations` interface (variation keys → variant keys and payloa
 type) and `payloadSchemas`. Pass both to the client:
 
 ```ts
-import { VariantClient } from "@variant/client";
+import { VariantClient } from "@vpegado/variant-client";
 import { payloadSchemas, type Variations } from "./variant-types";
 
 const variant = new VariantClient<Variations>({ baseUrl, apiKey, schemas: payloadSchemas });
@@ -458,7 +458,7 @@ reads it to type journey events.
 ## TypeScript client
 
 ```ts
-import { VariantClient, browserUnitId } from "@variant/client";
+import { VariantClient, browserUnitId } from "@vpegado/variant-client";
 
 const variant = new VariantClient({ baseUrl: "http://localhost:8080", apiKey: process.env.VARIANT_API_KEY! });
 
@@ -525,7 +525,7 @@ Install them into a project by copying the folders to the agent's skills directo
 
 ```sh
 mkdir -p .claude/skills
-cp -r node_modules/@variant/client/skills/* .claude/skills/
+cp -r node_modules/@vpegado/variant-client/skills/* .claude/skills/
 ```
 
 ## Rust client

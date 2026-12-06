@@ -12,7 +12,7 @@
  * purchases and signups that succeed or fail (Oat is sold out; some emails
  * are mistyped).
  */
-import { VariantClient, journeyContext } from "@variant/client";
+import { VariantClient, journeyContext } from "@vpegado/variant-client";
 
 const visitors = Number(process.argv[2] ?? 3000);
 const days = Math.min(Number(process.argv[3] ?? 7), 7);

@@ -104,7 +104,7 @@ pub const TS_DOCS: Manual = Manual {
         page(
             "/docs/typescript",
             "Getting started",
-            "Install @variant/client, resolve a variant and track a conversion.",
+            "Install @vpegado/variant-client, resolve a variant and track a conversion.",
         ),
         page(
             "/docs/typescript/types",

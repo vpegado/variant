@@ -1,4 +1,4 @@
-# Publish @variant/client to npm when a tag like `client-typescript-v0.2.0` is pushed.
+# Publish @vpegado/variant-client to npm when a tag like `client-typescript-v0.2.0` is pushed.
 #
 # The tag must match the version in clients/typescript/package.json. The job
 # tests and builds the package, then publishes it with provenance.
@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   publish:
-    name: Publish @variant/client
+    name: Publish @vpegado/variant-client
     runs-on: ubuntu-latest
     environment: npm
     defaults:

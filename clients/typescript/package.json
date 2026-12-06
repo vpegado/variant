@@ -1,5 +1,5 @@
 {
-  "name": "@variant/client",
+  "name": "@vpegado/variant-client",
   "version": "0.1.0",
   "description": "TypeScript client for the Variant A/B testing service",
   "license": "MIT",

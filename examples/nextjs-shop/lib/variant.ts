@@ -1,5 +1,5 @@
 import "server-only";
-import { VariantClient, type Fallback } from "@variant/client";
+import { VariantClient, type Fallback } from "@vpegado/variant-client";
 import { payloadSchemas, type Journeys, type Variations } from "./variant-types";
 
 const globalForVariant = globalThis as unknown as { variant?: VariantClient<Variations, Journeys> };
