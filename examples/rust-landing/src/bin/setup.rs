@@ -11,6 +11,11 @@
 //! existing key in `.env` is kept.
 
 use reqwest::{Client, Method, StatusCode};
+
+/// The site's pages, shared with the app: each is declared as a route.
+#[path = "../routes.rs"]
+#[allow(dead_code)]
+mod routes;
 use serde_json::{Value, json};
 
 const SERVICE_SLUG: &str = "landing";
@@ -168,15 +173,18 @@ async fn run() -> Result<(), String> {
     );
 
     // 4. What the page records as user journeys, and a funnel over it.
+    let mut entries: Vec<Value> = routes::all()
+        .map(|p| json!({ "kind": "route", "name": p.path, "description": p.title }))
+        .collect();
+    entries.extend([
+        json!({ "kind": "interaction", "name": "code_tab", "description": "Opened a code sample",
+                "properties": { "lang": { "type": "enum", "values": ["rust", "ts"] } } }),
+        json!({ "kind": "outcome", "name": "signup", "description": "Joined the list", "codes": ["invalid_email"] }),
+    ]);
     api.call(
         Method::POST,
         &format!("/services/{service_ref}/journeys/catalog"),
-        Some(json!({ "entries": [
-            { "kind": "route", "name": "/", "description": "The landing page" },
-            { "kind": "interaction", "name": "code_tab", "description": "Opened a code sample",
-              "properties": { "lang": { "type": "enum", "values": ["rust", "ts"] } } },
-            { "kind": "outcome", "name": "signup", "description": "Joined the list", "codes": ["invalid_email"] }
-        ] })),
+        Some(json!({ "entries": entries })),
     )
     .await
     .map_err(|(_, e)| format!("declaring the journey catalog: {e}"))?;
@@ -194,7 +202,24 @@ async fn run() -> Result<(), String> {
     )
     .await
     .map_err(|(_, e)| format!("creating the signup funnel: {e}"))?;
-    println!("Declared the journey catalog and a signup funnel.");
+    api.call(
+        Method::PUT,
+        &format!("/services/{service_ref}/funnels/docs-signup"),
+        Some(json!({
+            "name": "Docs to signup",
+            "description": "Visitors who read the manual, then signed up",
+            "steps": [
+                { "kind": "navigation", "name": "/docs" },
+                { "kind": "outcome", "name": "signup", "status": "success" }
+            ]
+        })),
+    )
+    .await
+    .map_err(|(_, e)| format!("creating the docs funnel: {e}"))?;
+    println!(
+        "Declared the journey catalog ({} routes) and two funnels: Signup, Docs to signup.",
+        routes::all().count()
+    );
 
     // 5. The app's configuration.
     std::fs::write(

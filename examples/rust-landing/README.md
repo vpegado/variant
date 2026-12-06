@@ -4,6 +4,12 @@ A marketing page for Variant that **A/B tests itself**. It is built with axum,
 maud, [htmx 4.0.2](../../server/assets/htmx-4.0.2.min.js) (the same build the
 dashboard uses) and the [Rust client](../../clients/rust).
 
+- **Pages:** besides the home page, a product tour with a page per capability
+  (`/features/…`) and technical manuals for the Rust and TypeScript clients
+  and the HTTP API (`/docs/…`), with a sidebar, breadcrumbs, "On this page"
+  and previous/next links. The list of pages is in
+  [`src/routes.rs`](src/routes.rs); the content is in `src/features.rs` and
+  `src/docs.rs`.
 - **Hero:** the headline, subline, button label and accent color come from the
   `landing-hero` variation. It has two variants: a feature-led `control` and an
   outcome-led `outcome`.
@@ -14,12 +20,14 @@ dashboard uses) and the [Rust client](../../clients/rust).
   is the experiment's primary goal. The email itself is not stored.
 - **Fallback:** if Variant is unreachable, visitors get the control payload
   compiled into the page.
-- **Journeys:** each visit records the page view with the hero it saw, the code
+- **Journeys:** each visit records every page view with the hero it saw, the code
   samples opened (`code_tab`, `lang` = `rust` or `ts`) and the signup outcome
   (`success`, or `error` with the code `invalid_email`). They are keyed by a
   per-visit session cookie, sent to Variant only as an HMAC, never the
-  year-long unit id. `setup` declares the catalog and a *Signup* funnel; split
-  it by `landing-hero` on the service's Journeys page.
+  year-long unit id. `setup` declares every page as a route, and two funnels,
+  *Signup* (`/` → signup) and *Docs to signup* (`/docs` → signup); split them
+  by `landing-hero` on the service's Journeys page. "Be someone else" also
+  starts a new journey session.
 
 ## Run it
 
@@ -46,8 +54,8 @@ same operations an agent gets over MCP. It does these things:
   and an API key for the page;
 - declares the `device` context parameter;
 - brings `landing-hero` to the definition in `src/bin/setup.rs`;
-- declares the journey catalog and the *Signup* funnel (the token's user needs
-  the maintainer role);
+- declares the journey catalog (every page in `src/routes.rs`, `code_tab` and
+  `signup`) and the two funnels (the token's user needs the maintainer role);
 - writes `VARIANT_URL` and `VARIANT_API_KEY` to `.env`.
 
 It is safe to run again: an unchanged definition is reported as unchanged, and
