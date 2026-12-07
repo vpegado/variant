@@ -145,7 +145,11 @@ pub const API_DOCS: Manual = Manual {
 
 pub const MANUALS: [&Manual; 3] = [&RUST_DOCS, &TS_DOCS, &API_DOCS];
 
-pub const HOME: Page = page("/", "Variant", "The landing page, with the hero experiment.");
+pub const HOME: Page = page(
+    "/",
+    "Variant",
+    "The landing page, with the hero experiment.",
+);
 pub const FEATURES_INDEX: Page = page(
     "/features",
     "Features",

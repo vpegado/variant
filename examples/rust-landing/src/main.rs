@@ -14,6 +14,7 @@
 
 mod docs;
 mod features;
+mod highlight;
 mod layout;
 mod routes;
 
@@ -24,10 +25,10 @@ use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Router};
-use maud::{Markup, PreEscaped, html};
-use serde::Deserialize;
 use layout::{Article, Chrome, Nav};
+use maud::{Markup, PreEscaped, html};
 use routes::{DOCS_INDEX, FEATURES, FEATURES_INDEX, MANUALS, Page};
+use serde::Deserialize;
 use variant_client::{
     Assignment, Context, Conversion, Fallback, Journey, JourneyContext, JourneyOptions, NO_PROPS,
     OutcomeStatus, Reason, VariantClient, random_unit_id,
@@ -249,7 +250,11 @@ impl Visit {
             .into_iter()
             .chain(visit_cookie)
             .collect();
-        Visit { unit, hero, cookies }
+        Visit {
+            unit,
+            hero,
+            cookies,
+        }
     }
 
     fn chrome<'a>(&'a self, s: &'a AppState) -> Chrome<'a> {
@@ -284,7 +289,11 @@ async fn home(
 /// The product tour and the manuals: every page under /features and /docs.
 async fn content(State(s): State<AppState>, headers: HeaderMap, uri: axum::http::Uri) -> Response {
     let path = uri.path();
-    let path = if path.len() > 1 { path.trim_end_matches('/') } else { path };
+    let path = if path.len() > 1 {
+        path.trim_end_matches('/')
+    } else {
+        path
+    };
     let Some(page) = content_page(path) else {
         return not_found(State(s), headers, uri).await;
     };
@@ -296,18 +305,24 @@ async fn content(State(s): State<AppState>, headers: HeaderMap, uri: axum::http:
         p if p.starts_with("/features/") => {
             let (lede, sections) = features::content(p).expect("every feature has content");
             let i = FEATURES.iter().position(|f| f.path == p).expect("listed");
-            layout::shell(&chrome, page.title, page.summary, Nav::Features, html! {
-                (layout::article(Article {
-                    page,
-                    crumbs: &[("/", "Home"), ("/features", "Features")],
-                    sidebar: layout::features_sidebar(p),
-                    lede,
-                    sections,
-                    prev: i.checked_sub(1).map(|i| &FEATURES[i]),
-                    next: FEATURES.get(i + 1),
-                }))
-                (layout::signup_band(signup_form(None, "")))
-            })
+            layout::shell(
+                &chrome,
+                page.title,
+                page.summary,
+                Nav::Features,
+                html! {
+                    (layout::article(Article {
+                        page,
+                        crumbs: &[("/", "Home"), ("/features", "Features")],
+                        sidebar: layout::features_sidebar(p),
+                        lede,
+                        sections,
+                        prev: i.checked_sub(1).map(|i| &FEATURES[i]),
+                        next: FEATURES.get(i + 1),
+                    }))
+                    (layout::signup_band(signup_form(None, "")))
+                },
+            )
         }
         p => {
             let (lede, sections) = docs::content(p).expect("every manual page has content");
@@ -317,18 +332,28 @@ async fn content(State(s): State<AppState>, headers: HeaderMap, uri: axum::http:
                 .iter()
                 .find(|m| m.pages.iter().any(|d| d.path == p))
                 .expect("listed");
-            let crumbs = [("/", "Home"), ("/docs", "Docs"), (manual.pages[0].path, manual.title)];
-            layout::shell(&chrome, &format!("{} · {}", page.title, manual.title), page.summary, Nav::Docs, html! {
-                (layout::article(Article {
-                    page,
-                    crumbs: &crumbs,
-                    sidebar: layout::docs_sidebar(p),
-                    lede,
-                    sections,
-                    prev: i.checked_sub(1).map(|i| all[i]),
-                    next: all.get(i + 1).copied(),
-                }))
-            })
+            let crumbs = [
+                ("/", "Home"),
+                ("/docs", "Docs"),
+                (manual.pages[0].path, manual.title),
+            ];
+            layout::shell(
+                &chrome,
+                &format!("{} · {}", page.title, manual.title),
+                page.summary,
+                Nav::Docs,
+                html! {
+                    (layout::article(Article {
+                        page,
+                        crumbs: &crumbs,
+                        sidebar: layout::docs_sidebar(p),
+                        lede,
+                        sections,
+                        prev: i.checked_sub(1).map(|i| all[i]),
+                        next: all.get(i + 1).copied(),
+                    }))
+                },
+            )
         }
     };
     visit.respond(body)
@@ -349,28 +374,38 @@ fn features_index(chrome: &Chrome) -> Markup {
     };
     let sections = vec![
         layout::section("tour", "The tour", layout::cards(FEATURES)),
-        layout::section("flow", "How the parts fit", html! {
-            ol {
-                li { "You or an agent " a href="/features/experiments" { "define a variation" } " with typed fields, as a draft." }
-                li { "A maintainer starts it. Apps " a href="/features/bucketing" { "resolve" } " variants and render the payload." }
-                li { "Apps report conversions, and " a href="/features/journeys" { "journeys" } " for the steps in between." }
-                li { "The dashboard shows " a href="/features/statistics" { "whether the win is real" } ", and you complete the experiment with a winner." }
-            }
-            p { "All of it runs on " a href="/features/self-hosting" { "your own server" } ", optionally with the app-facing part " a href="/features/edge" { "at the edge" } "." }
-        }),
+        layout::section(
+            "flow",
+            "How the parts fit",
+            html! {
+                ol {
+                    li { "You or an agent " a href="/features/experiments" { "define a variation" } " with typed fields, as a draft." }
+                    li { "A maintainer starts it. Apps " a href="/features/bucketing" { "resolve" } " variants and render the payload." }
+                    li { "Apps report conversions, and " a href="/features/journeys" { "journeys" } " for the steps in between." }
+                    li { "The dashboard shows " a href="/features/statistics" { "whether the win is real" } ", and you complete the experiment with a winner." }
+                }
+                p { "All of it runs on " a href="/features/self-hosting" { "your own server" } ", optionally with the app-facing part " a href="/features/edge" { "at the edge" } "." }
+            },
+        ),
     ];
-    layout::shell(chrome, "Features", FEATURES_INDEX.summary, Nav::Features, html! {
-        (layout::article(Article {
-            page: &FEATURES_INDEX,
-            crumbs: &[("/", "Home")],
-            sidebar: layout::features_sidebar("/features"),
-            lede,
-            sections,
-            prev: None,
-            next: FEATURES.first(),
-        }))
-        (layout::signup_band(signup_form(None, "")))
-    })
+    layout::shell(
+        chrome,
+        "Features",
+        FEATURES_INDEX.summary,
+        Nav::Features,
+        html! {
+            (layout::article(Article {
+                page: &FEATURES_INDEX,
+                crumbs: &[("/", "Home")],
+                sidebar: layout::features_sidebar("/features"),
+                lede,
+                sections,
+                prev: None,
+                next: FEATURES.first(),
+            }))
+            (layout::signup_band(signup_form(None, "")))
+        },
+    )
 }
 
 fn docs_index(chrome: &Chrome) -> Markup {
@@ -387,43 +422,61 @@ fn docs_index(chrome: &Chrome) -> Markup {
         .collect();
     let sections = vec![
         layout::section("manuals", "Manuals", layout::cards(&manuals)),
-        layout::section("compare", "Which client?", html! {
-            table {
-                thead { tr { th {} th { "Rust" } th { "TypeScript" } } }
-                tbody {
-                    tr { td { "Package" } td { code { "variant-client" } } td { code { "@vpegado/variant-client" } } }
-                    tr { td { "Runs on" } td { "Tokio, with reqwest and rustls" } td { "Node.js 20+, edge runtimes, browsers" } }
-                    tr { td { "Typed payloads" } td { "Your serde structs" } td { "Generated by " code { "variant-types" } } }
-                    tr { td { "Payload changed shape" } td { "Fails to decode: fallback" } td { "Fails the schema check: fallback" } }
-                    tr { td { "Journeys" } td { "Per request, with a session key" } td { "Per page in browsers, per request on servers" } }
-                    tr { td { "Default timeout" } td { "1.5 s" } td { "1.5 s" } }
+        layout::section(
+            "compare",
+            "Which client?",
+            html! {
+                table {
+                    thead { tr { th {} th { "Rust" } th { "TypeScript" } } }
+                    tbody {
+                        tr { td { "Package" } td { code { "variant-client" } } td { code { "@vpegado/variant-client" } } }
+                        tr { td { "Runs on" } td { "Tokio, with reqwest and rustls" } td { "Node.js 20+, edge runtimes, browsers" } }
+                        tr { td { "Typed payloads" } td { "Your serde structs" } td { "Generated by " code { "variant-types" } } }
+                        tr { td { "Payload changed shape" } td { "Fails to decode: fallback" } td { "Fails the schema check: fallback" } }
+                        tr { td { "Journeys" } td { "Per request, with a session key" } td { "Per page in browsers, per request on servers" } }
+                        tr { td { "Default timeout" } td { "1.5 s" } td { "1.5 s" } }
+                    }
                 }
-            }
-        }),
-        layout::section("before", "Before you start", html! {
-            ol {
-                li { "Run a Variant server (" a href="/features/self-hosting" { "self-hosting" } ") and create a service in the dashboard." }
-                li { "Create an API key for the app on the service's page." }
-                li { "Create a variation with the fields your app will render." }
-            }
-            p { "Or let an agent do the setup: see " a href="/features/agents" { "agents and MCP" } "." }
-        }),
+            },
+        ),
+        layout::section(
+            "before",
+            "Before you start",
+            html! {
+                ol {
+                    li { "Run a Variant server (" a href="/features/self-hosting" { "self-hosting" } ") and create a service in the dashboard." }
+                    li { "Create an API key for the app on the service's page." }
+                    li { "Create a variation with the fields your app will render." }
+                }
+                p { "Or let an agent do the setup: see " a href="/features/agents" { "agents and MCP" } "." }
+            },
+        ),
         layout::section("concepts", "Concepts", docs::concepts()),
     ];
-    layout::shell(chrome, "Documentation", DOCS_INDEX.summary, Nav::Docs, html! {
-        (layout::article(Article {
-            page: &DOCS_INDEX,
-            crumbs: &[("/", "Home")],
-            sidebar: layout::docs_sidebar("/docs"),
-            lede,
-            sections,
-            prev: None,
-            next: routes::manual_pages().next(),
-        }))
-    })
+    layout::shell(
+        chrome,
+        "Documentation",
+        DOCS_INDEX.summary,
+        Nav::Docs,
+        html! {
+            (layout::article(Article {
+                page: &DOCS_INDEX,
+                crumbs: &[("/", "Home")],
+                sidebar: layout::docs_sidebar("/docs"),
+                lede,
+                sections,
+                prev: None,
+                next: routes::manual_pages().next(),
+            }))
+        },
+    )
 }
 
-async fn not_found(State(s): State<AppState>, headers: HeaderMap, _uri: axum::http::Uri) -> Response {
+async fn not_found(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    _uri: axum::http::Uri,
+) -> Response {
     // Not a page of the site, so not part of a journey: only the hero's look.
     let (unit, _) = unit_id(&headers);
     let hero = s
@@ -435,19 +488,25 @@ async fn not_found(State(s): State<AppState>, headers: HeaderMap, _uri: axum::ht
         cta_label: &hero.payload.cta_label,
         dashboard_url: &s.dashboard_url,
     };
-    let body = layout::shell(&chrome, "Not found", "This page does not exist.", Nav::Home, html! {
-        section.notfound {
-            div.wrap {
-                h1 { "This page does not exist" }
-                p.muted { "It may have moved. These might help:" }
-                div.actions {
-                    a.button href="/" { "Home" }
-                    a.button.ghost href="/features" { "Features" }
-                    a.button.ghost href="/docs" { "Documentation" }
+    let body = layout::shell(
+        &chrome,
+        "Not found",
+        "This page does not exist.",
+        Nav::Home,
+        html! {
+            section.notfound {
+                div.wrap {
+                    h1 { "This page does not exist" }
+                    p.muted { "It may have moved. These might help:" }
+                    div.actions {
+                        a.button href="/" { "Home" }
+                        a.button.ghost href="/features" { "Features" }
+                        a.button.ghost href="/docs" { "Documentation" }
+                    }
                 }
             }
-        }
-    });
+        },
+    );
     (axum::http::StatusCode::NOT_FOUND, body).into_response()
 }
 
@@ -547,90 +606,96 @@ fn page(visit: &Visit, s: &AppState, code: CodeLang) -> Markup {
     let hero = &visit.hero;
     let h = &hero.payload;
     let variant = hero.variant.as_deref().unwrap_or("control");
-    layout::shell(&visit.chrome(s), &h.headline, &h.sub, Nav::Home, html! {
-        section.hero {
-            div.wrap {
-                div.hero-copy {
-                    p.eyebrow { "Open source · self-hosted · Rust" }
-                    h1 { (h.headline) }
-                    p.lede { (h.sub) }
-                    div.actions {
-                        a.button href="#signup" { (h.cta_label) }
-                        a.button.ghost href="#how" { "See how it works" }
+    layout::shell(
+        &visit.chrome(s),
+        &h.headline,
+        &h.sub,
+        Nav::Home,
+        html! {
+            section.hero {
+                div.wrap {
+                    div.hero-copy {
+                        p.eyebrow { "Open source · self-hosted · Rust" }
+                        h1 { (h.headline) }
+                        p.lede { (h.sub) }
+                        div.actions {
+                            a.button href="#signup" { (h.cta_label) }
+                            a.button.ghost href="#how" { "See how it works" }
+                        }
                     }
+                    (experiment_card(hero, variant, &visit.unit))
                 }
-                (experiment_card(hero, variant, &visit.unit))
             }
-        }
 
-        section #features {
-            div.wrap {
-                h2 { "Everything an experiment needs, nothing it doesn't" }
-                p.section-lede { "Each part has its own page in the " a href="/features" { "product tour" } "." }
-                (layout::cards(FEATURES))
-            }
-        }
-
-        section.how #how {
-            div.wrap {
-                h2 { "Three steps" }
-                ol.steps {
-                    li {
-                        h3 { "Define the variants" }
-                        p { "Create a variation in the dashboard, or let an agent do it: a control, a treatment, and the " a href="/features/experiments" { "fields each one sets" } "." }
-                    }
-                    li {
-                        h3 { "Render the payload" }
-                        p { "Ask for the variant with a fallback: in " a href="/docs/rust" { "Rust" } ", as this page does, or in " a href="/docs/typescript" { "TypeScript and React" } "." }
-                    }
-                    li {
-                        h3 { "Track the goal" }
-                        p { "Report conversions. The dashboard shows which variant wins, and " a href="/features/statistics" { "whether the win is real" } "." }
-                    }
+            section #features {
+                div.wrap {
+                    h2 { "Everything an experiment needs, nothing it doesn't" }
+                    p.section-lede { "Each part has its own page in the " a href="/features" { "product tour" } "." }
+                    (layout::cards(FEATURES))
                 }
-                (code_tabs(code))
             }
-        }
 
-        section #docs {
-            div.wrap {
-                h2 { "Read the manual" }
-                p.section-lede { "Step-by-step guides and a full API reference for both client libraries." }
-                div.grid.two {
-                    @for m in MANUALS.iter().take(2) {
-                        div.feature.manual {
-                            h3 { a href=(m.pages[0].path) { (m.title) } }
-                            ul {
-                                @for p in m.pages {
-                                    li { a href=(p.path) { (p.title) } span.muted { " · " (p.summary) } }
+            section.how #how {
+                div.wrap {
+                    h2 { "Three steps" }
+                    ol.steps {
+                        li {
+                            h3 { "Define the variants" }
+                            p { "Create a variation in the dashboard, or let an agent do it: a control, a treatment, and the " a href="/features/experiments" { "fields each one sets" } "." }
+                        }
+                        li {
+                            h3 { "Render the payload" }
+                            p { "Ask for the variant with a fallback: in " a href="/docs/rust" { "Rust" } ", as this page does, or in " a href="/docs/typescript" { "TypeScript and React" } "." }
+                        }
+                        li {
+                            h3 { "Track the goal" }
+                            p { "Report conversions. The dashboard shows which variant wins, and " a href="/features/statistics" { "whether the win is real" } "." }
+                        }
+                    }
+                    (code_tabs(code))
+                }
+            }
+
+            section #docs {
+                div.wrap {
+                    h2 { "Read the manual" }
+                    p.section-lede { "Step-by-step guides and a full API reference for both client libraries." }
+                    div.grid.two {
+                        @for m in MANUALS.iter().take(2) {
+                            div.feature.manual {
+                                h3 { a href=(m.pages[0].path) { (m.title) } }
+                                ul {
+                                    @for p in m.pages {
+                                        li { a href=(p.path) { (p.title) } span.muted { " · " (p.summary) } }
+                                    }
                                 }
                             }
                         }
                     }
+                    p.small.muted { "Using another language? The clients speak a small " a href="/docs/http" { "HTTP API" } "." }
                 }
-                p.small.muted { "Using another language? The clients speak a small " a href="/docs/http" { "HTTP API" } "." }
             }
-        }
 
-        section #agents {
-            div.wrap.split {
-                div {
-                    h2 { "Your agent can run the experiment. You press Start." }
-                    p { "Connect Claude Code (or any MCP client) with an access token. It reads your services, drafts a variation with a hypothesis and typed fields, generates the app's types, and reports results with a plain verdict. Starting an experiment needs a separate scope, so a person stays in charge of what real users see." }
-                    p { a href="/features/agents" { "How agents work with Variant →" } }
+            section #agents {
+                div.wrap.split {
+                    div {
+                        h2 { "Your agent can run the experiment. You press Start." }
+                        p { "Connect Claude Code (or any MCP client) with an access token. It reads your services, drafts a variation with a hypothesis and typed fields, generates the app's types, and reports results with a plain verdict. Starting an experiment needs a separate scope, so a person stays in charge of what real users see." }
+                        p { a href="/features/agents" { "How agents work with Variant →" } }
+                    }
+                    pre.code { code { "claude mcp add --transport http variant \\\n  https://variant.example.com/mcp \\\n  --header \"Authorization: Bearer vpat_…\"" } }
                 }
-                pre.code { code { "claude mcp add --transport http variant \\\n  https://variant.example.com/mcp \\\n  --header \"Authorization: Bearer vpat_…\"" } }
             }
-        }
 
-        section.signup #signup {
-            div.wrap {
-                h2 { "Get started" }
-                p { "Leave your email to hear about releases. Submitting counts as a conversion in this page's own experiment." }
-                (signup_form(None, ""))
+            section.signup #signup {
+                div.wrap {
+                    h2 { "Get started" }
+                    p { "Leave your email to hear about releases. Submitting counts as a conversion in this page's own experiment." }
+                    (signup_form(None, ""))
+                }
             }
-        }
-    })
+        },
+    )
 }
 
 fn experiment_card(hero: &Assignment<Hero>, variant: &str, unit: &str) -> Markup {

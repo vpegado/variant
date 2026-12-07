@@ -128,6 +128,9 @@ pre.code .s { color: #8fd9a3; }
 pre.code .f { color: #80b3ff; }
 pre.code .c { color: #8a8a93; font-style: italic; }
 pre.code .t { color: #f39ac0; }
+pre.code .n { color: #f5b97a; }
+pre.code .p { color: #7fd6d0; }
+pre.code .a { color: #e8cf7d; }
 
 /* Agents */
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 3rem; align-items: center; }

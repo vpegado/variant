@@ -1,8 +1,9 @@
 //! The frame every page shares: head, navigation, footer, and the layout of
 //! the feature and documentation pages.
 
-use maud::{DOCTYPE, Markup, html};
+use maud::{DOCTYPE, Markup, PreEscaped, html};
 
+use crate::highlight;
 use crate::routes::{FEATURES, MANUALS, Manual, Page, RUST_DOCS, TS_DOCS};
 
 /// What the visitor's variant of `landing-hero` sets on every page.
@@ -37,7 +38,7 @@ pub fn code(label: &str, text: &str) -> Markup {
     html! {
         figure.codeblock {
             figcaption { (label) }
-            pre.code { code { (text) } }
+            pre.code { code { (PreEscaped(highlight::highlight(highlight::Lang::from_label(label), text))) } }
         }
     }
 }
